@@ -1,6 +1,28 @@
 # Serverless jobs: no cluster settings. Tasks get the project wheel through their environment.
 resources:
   jobs:
+    # Run once per target before the other jobs; running it again changes nothing.
+    setup:
+      name: setup
+      max_concurrent_runs: 1
+
+      tasks:
+        - task_key: setup
+          environment_key: default
+          spark_python_task:
+            python_file: ../jobs/setup.py
+            # One token per argument: schema_prefix is empty in prod.
+            parameters:
+              - --catalog=${var.catalog}
+              - --schema-prefix=${var.schema_prefix}
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "3" # Python 3.12, as in .python-version
+            dependencies:
+              - ../dist/*.whl
+
     generate_data:
       name: generate_data
       max_concurrent_runs: 1
@@ -24,7 +46,7 @@ resources:
           environment_key: default
           spark_python_task:
             python_file: ../jobs/generate_data.py
-            # The Volumes are created by the setup job (PLAN.md, stage 2).
+            # The Volumes are created by the setup job above.
             # Manifests go to a separate Volume: a file written under `landing` would fire
             # the file arrival trigger.
             parameters:

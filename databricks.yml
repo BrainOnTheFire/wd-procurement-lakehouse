@@ -1,4 +1,4 @@
-# Databricks Asset Bundle. The pipeline and the other jobs arrive in later stages.
+# Databricks Asset Bundle. The pipeline and the ingest job arrive in later stages.
 # The workspace host is deliberately absent; the CLI takes it from DATABRICKS_HOST
 # or ~/.databrickscfg.
 bundle:
@@ -18,7 +18,7 @@ artifacts:
 variables:
   catalog:
     description: Unity Catalog catalog that holds the project schemas.
-    default: workspace
+    default: procurement
   schema_prefix:
     description: Prefix for schema names, separating environments in one workspace.
 

@@ -62,12 +62,12 @@ wd-procurement-lakehouse/
 │   │   ├── silver.py
 │   │   └── gold.py
 │   ├── ops/
+│   │   ├── setup.py              # DDL: catalog, schemas, Volumes, ops tables
 │   │   ├── reconcile.py          # per-file reconciliation, ingestion_log, run_log
 │   │   └── event_log.py          # expectation metrics from the pipeline event log
 │   ├── generator/                # synthetic data: day0 + delta, bad rows, manifest
 │   └── scd2_manual.py            # optional bonus (stage 10)
 ├── jobs/                         # thin entry points for Python tasks
-├── sql/setup/                    # schemas, Volume, ops tables
 ├── tests/
 │   ├── unit/
 │   └── integration/
@@ -122,8 +122,8 @@ manifest to test against.
 | Stage | Status |
 |---|---|
 | 0 Skeleton & tooling | ✅ done |
-| 1 Generator | 🟨 generator, unit tests and `generate_data` job definition done; `bundle validate` (dev, prod) passes; not deployed yet; the job run writing to the Volume is checked in stage 2 |
-| 2 UC setup | ⬜ |
+| 1 Generator | ✅ done; `generate_data` (`small`, day0) ran on `dev`: 10 source files in `ops.landing`, the manifest in `ops.manifests` |
+| 2 UC setup | ✅ done; `setup` ran twice on `dev` (catalog created by the first run, nothing changed by the second) |
 | 3 Pipeline: bronze | ⬜ |
 | 4 Pipeline: quality + reference | ⬜ |
 | 5 Pipeline: SCD-2 dimensions | ⬜ |
