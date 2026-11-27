@@ -106,7 +106,7 @@ manifest to test against.
 | # | Decision | Status |
 |---|---|---|
 | D1 | Processing engine | ✅ **Hybrid**: Job orchestrates, one Lakeflow Declarative Pipeline holds bronze/silver/gold; Python tasks for reconcile/ops. Manual SCD-2 = optional stage 10 |
-| D2 | Catalog | ⏳ default: workspace's default catalog, project schemas inside it (alternative: dedicated catalog if Free Edition allows) |
+| D2 | Catalog | ✅ dedicated catalog `procurement` (Free Edition allows creating catalogs); created in stage 2, then `databricks.yml` default `catalog` switches from `workspace` to `procurement` |
 | D3 | CI auth to Databricks | ⏳ default: PAT in GitHub secrets `DATABRICKS_HOST`, `DATABRICKS_TOKEN` (alternative: service principal / OAuth if available) |
 | D4 | Late-arriving facts (`UNKNOWN_FK`) | ⏳ default: quarantine only (stretch: re-process quarantined rows on next run) |
 
@@ -121,7 +121,7 @@ manifest to test against.
 
 | Stage | Status |
 |---|---|
-| 0 Skeleton & tooling | ⬜ not started |
+| 0 Skeleton & tooling | 🟨 files ready; local checks and `bundle validate` (dev, prod) pass; pending green CI on a PR and `bundle deploy -t dev` |
 | 1 Generator | ⬜ |
 | 2 UC setup | ⬜ |
 | 3 Pipeline: bronze | ⬜ |

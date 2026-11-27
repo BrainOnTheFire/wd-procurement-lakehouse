@@ -45,6 +45,9 @@ data/out/
 *.pem
 .databrickscfg
 
+# --- Claude Code local settings (per-machine permissions) ---
+.claude/settings.local.json
+
 # --- IDE / OS ---
 .vscode/
 .idea/
