@@ -4,15 +4,22 @@
 # schema          what bronze reads. CSV, JSON and XML: every leaf is STRING; typing happens in silver.
 # rename          bronze path -> silver column. All column names below it are silver names.
 # reader_options  format options; the shared Auto Loader options are added by the pipeline.
-# rules           row-level predicates; added in stage 4.
+# types           silver column -> type; silver casts with try_cast. Other columns keep their type.
+# optional_columns  silver columns that may be empty. Every other column is required.
+# rules           BAD_ENUM / OUT_OF_RANGE / RULE_VIOLATION -> SQL predicate on the silver columns.
+#                 NULL_KEY, NULL_REQUIRED, BAD_TYPE and UNKNOWN_FK are generated.
+#                 Sources without a silver table yet get these settings in stages 5 and 6.
 
 currency:
   format: csv
   reader_options: {header: true, escape: '"'}
   schema: "currency_code STRING, currency_name STRING, minor_units STRING, is_active STRING"
+  types: {minor_units: INT, is_active: BOOLEAN}
   keys: [currency_code]
   load_type: snapshot
   sequence_by: _file_modification_time
+  rules:
+    OUT_OF_RANGE: "minor_units BETWEEN 0 AND 3"
 
 payment_terms:
   format: csv
@@ -20,17 +27,25 @@ payment_terms:
   schema: >-
     payment_terms_code STRING, description STRING, due_days STRING, discount_pct STRING,
     discount_days STRING
+  types: {due_days: INT, discount_pct: "DECIMAL(5,2)", discount_days: INT}
+  optional_columns: [discount_pct, discount_days]
   keys: [payment_terms_code]
   load_type: snapshot
   sequence_by: _file_modification_time
+  rules:
+    OUT_OF_RANGE: "due_days >= 0"
+    RULE_VIOLATION: "discount_pct IS NULL OR discount_days IS NOT NULL"
 
 exchange_rate:
   format: csv
   reader_options: {header: true, escape: '"'}
   schema: "rate_date STRING, currency_code STRING, rate_to_usd STRING"
+  types: {rate_date: DATE, rate_to_usd: "DECIMAL(18,8)"}
   keys: [rate_date, currency_code]
   load_type: scd1
   sequence_by: _file_modification_time
+  rules:
+    OUT_OF_RANGE: "rate_to_usd > 0"
   foreign_keys:
     currency_code: currency
 

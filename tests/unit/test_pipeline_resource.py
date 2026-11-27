@@ -80,6 +80,14 @@ def test_publishes_to_the_bronze_schema_of_the_target(pipeline, target, prefix):
     assert resolve(pipeline["schema"], target) == f"{prefix}bronze"
 
 
+@pytest.mark.parametrize(("target", "prefix"), [("dev", "dev_"), ("prod", "")])
+def test_publishes_to_the_silver_schema_of_the_target(pipeline, target, prefix):
+    assert "silver" in SCHEMAS
+    silver = pipeline["configuration"]["procurement.silver_schema"]
+
+    assert resolve(silver, target) == f"procurement.{prefix}silver"
+
+
 @pytest.mark.parametrize("target", ["dev", "prod"])
 def test_reads_the_volume_that_generate_data_writes_to(pipeline, target):
     job = load_yaml(RESOURCES / "jobs.yml")["resources"]["jobs"]["generate_data"]

@@ -14,12 +14,23 @@ LOAD_TYPES = ("scd2", "scd1", "snapshot")
 FILE_TIME_COLUMN = "_file_modification_time"
 
 REQUIRED_FIELDS = ("format", "schema", "keys", "load_type", "sequence_by")
-OPTIONAL_FIELDS = ("reader_options", "rename", "track_history_columns", "rules", "foreign_keys")
+OPTIONAL_FIELDS = (
+    "reader_options",
+    "rename",
+    "types",
+    "optional_columns",
+    "track_history_columns",
+    "rules",
+    "foreign_keys",
+)
+# Reason codes that sources.yml may use in `rules`; rules.py generates the other ones.
+RULE_CODES = ("BAD_ENUM", "OUT_OF_RANGE", "RULE_VIOLATION")
 
 # Source names become table names and folder names.
 SOURCE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 SILVER_NAME = SOURCE_NAME
-REASON_CODE = re.compile(r"[A-Z][A-Z0-9_]*")
+# Types that silver may cast a text column to. A column without an entry stays as bronze has it.
+SILVER_TYPE = re.compile(r"INT|BIGINT|BOOLEAN|DATE|TIMESTAMP|DECIMAL\(\d+,\d+\)")
 
 
 class ConfigError(ValueError):
@@ -156,46 +167,63 @@ class SourceConfig:
     track_history_columns: tuple[str, ...]
     rules: Mapping[str, str]  # reason code -> SQL predicate
     foreign_keys: Mapping[str, str]  # silver column -> referenced source
+    types: Mapping[str, str]  # silver column -> type that silver casts the text to
+    optional_columns: tuple[str, ...]  # may be empty; every other column is required
 
     @property
     def fields(self) -> tuple[Field, ...]:
         return parse_schema(self.schema)
 
     @property
+    def columns(self) -> tuple["SilverColumn", ...]:
+        return map_columns(self.fields, self.rename)
+
+    @property
     def silver_columns(self) -> tuple[str, ...]:
-        return silver_columns(self.fields, self.rename)
+        return tuple(column.name for column in self.columns)
 
 
-def silver_columns(fields: tuple[Field, ...], rename: Mapping[str, str]) -> tuple[str, ...]:
-    """Column names after `rename`.
+@dataclass(frozen=True)
+class SilverColumn:
+    """A column of silver and the place in bronze it comes from."""
+
+    name: str
+    path: tuple[str, ...]  # a column name, followed by field names for a nested field
+    type: DataType  # as bronze reads it
+
+
+def map_columns(fields: tuple[Field, ...], rename: Mapping[str, str]) -> tuple[SilverColumn, ...]:
+    """Columns after `rename`, in the order of the schema.
 
     A renamed field of a STRUCT becomes a column of its own; the STRUCT stays only while
     some of its fields are not renamed. Fields inside an ARRAY cannot be renamed.
     """
     unused = set(rename)
-    columns: list[str] = []
+    columns: list[SilverColumn] = []
 
-    def visit(field: Field, path: str) -> bool:
+    def visit(field: Field, path: tuple[str, ...]) -> bool:
         """Add the columns that come from `field`; True if it was moved out completely."""
-        if path in rename:
-            unused.discard(path)
-            columns.append(rename[path])
+        dotted = ".".join(path)
+        if dotted in rename:
+            unused.discard(dotted)
+            columns.append(SilverColumn(rename[dotted], path, field.type))
             return True
         if field.type.name != "STRUCT":
             return False
-        return all([visit(child, f"{path}.{child.name}") for child in field.type.fields])
+        return all([visit(child, (*path, child.name)) for child in field.type.fields])
 
     for field in fields:
-        if not visit(field, field.name):
-            columns.append(field.name)
+        if not visit(field, (field.name,)):
+            columns.append(SilverColumn(field.name, (field.name,), field.type))
 
     if unused:
         raise ConfigError(f"rename refers to paths that are not in the schema: {sorted(unused)}")
     invalid = [name for name in rename.values() if not SILVER_NAME.fullmatch(str(name))]
     if invalid:
         raise ConfigError(f"rename targets must be snake_case: {invalid}")
-    if len(columns) != len(set(columns)):
-        raise ConfigError(f"rename produces duplicate columns: {columns}")
+    names = [column.name for column in columns]
+    if len(names) != len(set(names)):
+        raise ConfigError(f"rename produces duplicate columns: {names}")
     return tuple(columns)
 
 
@@ -247,6 +275,8 @@ def _parse_source(name: str, block: object) -> SourceConfig:
         track_history_columns=_string_list(block, "track_history_columns"),
         rules=_mapping(block, "rules"),
         foreign_keys=_mapping(block, "foreign_keys"),
+        types=_mapping(block, "types"),
+        optional_columns=_string_list(block, "optional_columns"),
     )
     _check_source(source)
     return source
@@ -267,6 +297,8 @@ def _check_source(source: SourceConfig) -> None:
         "keys": source.keys,
         "track_history_columns": source.track_history_columns,
         "foreign_keys": tuple(source.foreign_keys),
+        "types": tuple(source.types),
+        "optional_columns": source.optional_columns,
     }
     for field, names in references.items():
         unknown = [name for name in names if name not in columns]
@@ -283,9 +315,25 @@ def _check_source(source: SourceConfig) -> None:
     if not_trackable:
         raise ConfigError(f"keys and sequence_by cannot be tracked: {sorted(not_trackable)}")
 
+    optional_keys = sorted(set(source.optional_columns) & {*source.keys, source.sequence_by})
+    if optional_keys:
+        raise ConfigError(f"keys and sequence_by cannot be optional: {optional_keys}")
+    _check_types(source)
+
     for code, predicate in source.rules.items():
-        if not REASON_CODE.fullmatch(code) or not isinstance(predicate, str) or not predicate:
-            raise ConfigError(f"rules map a REASON_CODE to a SQL predicate, got {code!r}")
+        if code not in RULE_CODES or not isinstance(predicate, str) or not predicate:
+            raise ConfigError(f"rules map one of {RULE_CODES} to a SQL predicate, got {code!r}")
+
+
+def _check_types(source: SourceConfig) -> None:
+    if source.types and source.format not in TEXT_FORMATS:
+        raise ConfigError(f"types are only for text formats; {source.format} keeps its own types")
+    bronze_types = {column.name: column.type.name for column in source.columns}
+    for column, silver_type in source.types.items():
+        if bronze_types[column] != "STRING":
+            raise ConfigError(f"types can only cast STRING columns, not {column!r}")
+        if not isinstance(silver_type, str) or not SILVER_TYPE.fullmatch(silver_type):
+            raise ConfigError(f"unsupported type for {column!r}: {silver_type!r}")
 
 
 def parse_sources(raw: object) -> dict[str, SourceConfig]:
@@ -302,6 +350,11 @@ def parse_sources(raw: object) -> dict[str, SourceConfig]:
         unknown = sorted({t for t in source.foreign_keys.values() if t not in sources})
         if unknown:
             raise ConfigError(f"source {source.name!r}: foreign keys to unknown sources {unknown}")
+        composite = sorted({t for t in source.foreign_keys.values() if len(sources[t].keys) != 1})
+        if composite:
+            raise ConfigError(
+                f"source {source.name!r}: foreign keys need a single-column key in {composite}"
+            )
     return sources
 
 
