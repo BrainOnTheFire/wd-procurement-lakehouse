@@ -24,7 +24,7 @@ VALID = {
     "sequence_by": "updated_at",
     "track_history_columns": ["name"],
     "foreign_keys": {"parent_id": "item"},
-    "rules": {"NULL_KEY": "item_id IS NOT NULL"},
+    "rules": {"RULE_VIOLATION": "name != item_id"},
 }
 
 
@@ -59,7 +59,7 @@ def test_valid_block():
     source = parse_item()
 
     assert source.keys == ("item_id",)
-    assert source.rules == {"NULL_KEY": "item_id IS NOT NULL"}
+    assert source.rules == {"RULE_VIOLATION": "name != item_id"}
 
 
 @pytest.mark.parametrize("field", ["format", "schema", "keys", "load_type", "sequence_by"])
@@ -84,7 +84,15 @@ def test_required_fields(field):
         ({"track_history_columns": ["item_id"]}, "cannot be tracked"),
         ({"foreign_keys": {"owner_id": "item"}}, "foreign_keys refers to unknown columns"),
         ({"foreign_keys": {"parent_id": "owner"}}, "unknown sources"),
-        ({"rules": {"null key": "item_id IS NOT NULL"}}, "REASON_CODE"),
+        ({"rules": {"NULL_KEY": "item_id IS NOT NULL"}}, "rules map one of"),
+        ({"rules": {"BAD_ENUM": ""}}, "rules map one of"),
+        ({"types": {"price": "INT"}}, "types refers to unknown columns"),
+        ({"types": {"name": "VARCHAR(10)"}}, "unsupported type"),
+        ({"types": {"name": 5}}, "unsupported type"),
+        ({"optional_columns": ["price"]}, "optional_columns refers to unknown columns"),
+        ({"optional_columns": ["item_id"]}, "cannot be optional"),
+        ({"optional_columns": ["updated_at"]}, "cannot be optional"),
+        ({"keys": ["item_id", "name"], "track_history_columns": ["parent_id"]}, "single-column"),
         ({"rules": ["item_id IS NOT NULL"]}, "rules must be a mapping"),
         ({"schema": "item_id STRING, item_id STRING"}, "duplicate column"),
         ({"schema": VALID["schema"] + ", price DECIMAL(18,2)"}, "must all be STRING"),
@@ -99,6 +107,32 @@ def test_invalid_blocks(changes, message):
 
 def test_parquet_may_have_typed_columns():
     parse_item(format="parquet", schema=VALID["schema"] + ", price DECIMAL(18,2)")
+
+
+def test_types_and_optional_columns():
+    source = parse_item(types={"name": "DECIMAL(18,2)"}, optional_columns=["parent_id"])
+
+    assert source.types == {"name": "DECIMAL(18,2)"}
+    assert source.optional_columns == ("parent_id",)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"format": "parquet", "types": {"name": "INT"}}, "only for text formats"),
+        (
+            {
+                "format": "json",
+                "schema": VALID["schema"] + ", tags ARRAY<STRING>",
+                "types": {"tags": "INT"},
+            },
+            "can only cast STRING columns",
+        ),
+    ],
+)
+def test_columns_that_cannot_be_cast(changes, message):
+    with pytest.raises(ConfigError, match=message):
+        parse_item(**changes)
 
 
 def test_errors_name_the_source():

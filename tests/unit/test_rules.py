@@ -1,0 +1,186 @@
+"""Rules of sources.yml -> expectations, quarantine filter and reason expressions.
+
+These tests look at the SQL text. tests/unit/test_rules_spark.py checks how Spark evaluates it.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from procurement.config import load_sources, parse_sources
+from procurement.rules import (
+    build_checks,
+    expectations,
+    quarantine_filter,
+    reason_code_expression,
+    reason_detail_expression,
+)
+
+CONFIG = load_sources(Path(__file__).parents[2] / "conf" / "sources.yml")
+
+ITEM = {
+    "format": "csv",
+    "schema": "item_id STRING, shop_id STRING, price STRING, note STRING, state STRING",
+    "types": {"price": "DECIMAL(18,2)"},
+    "optional_columns": ["note"],
+    "keys": ["item_id", "shop_id"],
+    "load_type": "scd1",
+    "sequence_by": "_file_modification_time",
+    "rules": {"OUT_OF_RANGE": "price > 0", "BAD_ENUM": "state IN ('A', 'B')"},
+    "foreign_keys": {"state": "state"},
+}
+STATE = {
+    "format": "csv",
+    "schema": "state STRING",
+    "keys": ["state"],
+    "load_type": "snapshot",
+    "sequence_by": "_file_modification_time",
+}
+
+
+@pytest.fixture(scope="module")
+def checks():
+    return build_checks(parse_sources({"item": ITEM, "state": STATE})["item"])
+
+
+def by_name(checks) -> dict:
+    return {check.name: check for check in checks}
+
+
+def test_checks_and_their_order(checks):
+    assert [check.name for check in checks] == [
+        "NULL_KEY__item_id",
+        "NULL_KEY__shop_id",
+        "BAD_TYPE__price",
+        "NULL_REQUIRED__price",
+        "NULL_REQUIRED__state",
+        "OUT_OF_RANGE",  # configured rules keep the order of the file
+        "BAD_ENUM",
+        "UNKNOWN_FK__state",
+    ]
+
+
+def test_keys_get_null_key_and_not_null_required(checks):
+    columns = {check.name for check in checks}
+
+    assert {"NULL_KEY__item_id", "NULL_KEY__shop_id"} <= columns
+    assert not {"NULL_REQUIRED__item_id", "NULL_REQUIRED__shop_id"} & columns
+
+
+def test_optional_columns_may_be_empty(checks):
+    assert "NULL_REQUIRED__note" not in by_name(checks)
+
+
+def test_null_checks_use_the_raw_value_and_treat_blank_as_missing(checks):
+    assert by_name(checks)["NULL_REQUIRED__price"].passes == (
+        "coalesce(trim(_raw.`price`) != '', false)"
+    )
+
+
+def test_bad_type_means_a_value_that_is_lost_by_the_cast(checks):
+    assert by_name(checks)["BAD_TYPE__price"].passes == (
+        "NOT (coalesce(trim(_raw.`price`) != '', false)) OR `price` IS NOT NULL"
+    )
+
+
+def test_only_cast_columns_get_bad_type(checks):
+    assert [check.name for check in checks if check.reason_code == "BAD_TYPE"] == [
+        "BAD_TYPE__price"
+    ]
+
+
+def test_parquet_columns_are_tested_for_null_only():
+    checks = by_name(build_checks(CONFIG["invoice_payment"]))
+
+    assert checks["NULL_REQUIRED__amount"].passes == "_raw.`amount` IS NOT NULL"
+    assert not any(name.startswith("BAD_TYPE") for name in checks)
+
+
+def test_configured_rules_pass_when_they_are_null(checks):
+    assert by_name(checks)["OUT_OF_RANGE"].passes == "coalesce((price > 0), true)"
+
+
+def test_foreign_keys_use_the_flag_of_the_validation_view(checks):
+    assert by_name(checks)["UNKNOWN_FK__state"].passes == "fk_ok_state"
+
+
+def test_details_name_the_column_or_show_the_rule(checks):
+    details = by_name(checks)
+
+    assert details["NULL_KEY__item_id"].detail == "NULL_KEY:item_id"
+    assert details["NULL_REQUIRED__price"].detail == "NULL_REQUIRED:price"
+    assert details["UNKNOWN_FK__state"].detail == "UNKNOWN_FK:state"
+    assert details["BAD_ENUM"].detail == "BAD_ENUM (state IN ('A', 'B'))"
+
+
+def test_expectations_hold_every_check(checks):
+    assert expectations(checks) == {check.name: check.passes for check in checks}
+
+
+def test_quarantine_is_the_negation_of_all_expectations(checks):
+    all_pass = " AND ".join(f"({predicate})" for predicate in expectations(checks).values())
+
+    assert quarantine_filter(checks) == f"NOT ({all_pass})"
+
+
+def test_reason_code_takes_the_first_failing_check(checks):
+    expression = reason_code_expression(checks)
+
+    assert expression.startswith(f"CASE WHEN NOT ({checks[0].passes}) THEN 'NULL_KEY' ")
+    assert expression.endswith(f"WHEN NOT ({checks[-1].passes}) THEN 'UNKNOWN_FK' END")
+    positions = [expression.index(f"WHEN NOT ({check.passes})") for check in checks]
+    assert positions == sorted(positions)
+
+
+def test_reason_detail_lists_every_check_and_escapes_quotes(checks):
+    expression = reason_detail_expression(checks)
+
+    assert expression.startswith("concat_ws('; ', CASE WHEN ")
+    assert expression.count("CASE WHEN NOT (") == len(checks)
+    assert r"THEN 'BAD_ENUM (state IN (\'A\', \'B\'))' END" in expression
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "currency",
+            [
+                "NULL_KEY__currency_code",
+                "BAD_TYPE__minor_units",
+                "BAD_TYPE__is_active",
+                "NULL_REQUIRED__currency_name",
+                "NULL_REQUIRED__minor_units",
+                "NULL_REQUIRED__is_active",
+                "OUT_OF_RANGE",
+            ],
+        ),
+        (
+            "payment_terms",
+            [
+                "NULL_KEY__payment_terms_code",
+                "BAD_TYPE__due_days",
+                "BAD_TYPE__discount_pct",
+                "BAD_TYPE__discount_days",
+                "NULL_REQUIRED__description",
+                "NULL_REQUIRED__due_days",
+                "OUT_OF_RANGE",
+                "RULE_VIOLATION",
+            ],
+        ),
+        (
+            "exchange_rate",
+            [
+                "NULL_KEY__rate_date",
+                "NULL_KEY__currency_code",
+                "BAD_TYPE__rate_date",
+                "BAD_TYPE__rate_to_usd",
+                "NULL_REQUIRED__rate_to_usd",
+                "OUT_OF_RANGE",
+                "UNKNOWN_FK__currency_code",
+            ],
+        ),
+    ],
+)
+def test_checks_of_the_stage_4_sources(name, expected):
+    assert [check.name for check in build_checks(CONFIG[name])] == expected

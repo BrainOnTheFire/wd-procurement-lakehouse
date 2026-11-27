@@ -44,7 +44,10 @@ Common columns:
 - **bronze**: all source columns as declared (`STRING` for CSV, JSON and XML; Parquet keeps its types) + `_source_file`, `_file_modification_time`, `_ingested_at`, `_rescued_data`. The column types in sections 2–4 are the **silver** types.
 - **silver SCD-2** (AUTO CDC): `__START_AT`, `__END_AT` (null = current) added by the engine; `updated_at` is the sequence column.
 - **silver SCD-1**: `_source_file`, `_ingested_at` kept for provenance.
-- **quarantine_&lt;source&gt;**: source columns + `reason_code`, `reason_detail`, `_source_file`, `_ingested_at`.
+- **quarantine_&lt;source&gt;**: source columns under silver names, values as read in bronze + `reason_code`, `reason_detail`, `_source_file`, `_file_modification_time`, `_ingested_at`, `_rescued_data`.
+- **silver_&lt;source&gt;_clean**: typed silver columns + the bronze metadata columns, `_rescued_data` and the helper columns `_raw`, `fk_ok_<column>` (architecture.md §5).
+- A column is **required** unless its notes say nullable.
+- The silver tables of sections 2.1–2.3 keep `_source_file` and `_ingested_at` too.
 
 Legend: **PK** = business key, **H** = tracked column (`TRACK HISTORY ON`, a change creates a new SCD-2 version), **FK** → referenced table.
 
@@ -237,7 +240,7 @@ of `RECEIVED` / `DISPUTED` invoices, and later `due_date`s of open invoices to f
 | Check | Level | Reason code | Example |
 |---|---|---|---|
 | file not empty | file | `EMPTY_FILE` | 0 rows |
-| required columns present | file | `MISSING_COLUMN` | `supplier_id` absent from CSV header |
+| required columns present | file | `MISSING_COLUMN` | `supplier_id` absent from CSV header: every row fails the not-null check on that column (architecture.md §6) |
 | rescued data share ≤ 5 % | file | `SCHEMA_DRIFT` | many values not matching schema |
 | not null | row | `NULL_KEY` / `NULL_REQUIRED` | `po_id` is null |
 | exact duplicate | row | `DUPLICATE_KEY` | the same row twice in one file. **Not quarantined:** deduplicated by `AUTO CDC` (outcome `DEDUPED`); the code is used in the generator manifest and is not a quarantine reason |
@@ -248,6 +251,9 @@ of `RECEIVED` / `DISPUTED` invoices, and later `due_date`s of open invoices to f
 | referential (FK) | row | `UNKNOWN_FK` | `supplier_id` not in current suppliers |
 
 Rejected rows → `silver.quarantine_<source>` (record + reason code). Valid rows continue.
+`NULL_KEY` applies to key columns, `NULL_REQUIRED` to the other required ones; a blank value counts
+as null. A row with several defects is quarantined once: `reason_code` is the first failure and
+`reason_detail` lists all of them (order and format: architecture.md §5).
 File-level checks are evaluated by the `reconcile` task (see architecture.md §6). Only they reject
 a file: bad rows are quarantined individually, however many there are.
 Rows that share a key but differ are not covered by these checks; the generator does not produce them

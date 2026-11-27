@@ -1,5 +1,5 @@
 # The only pipeline of the project: Free Edition allows one active pipeline per type.
-# It will hold all layers; stage 3 adds bronze.
+# It will hold all layers; so far bronze and part of silver.
 resources:
   pipelines:
     procurement_pipeline:
@@ -15,6 +15,8 @@ resources:
       libraries:
         - file:
             path: ../src/procurement/pipeline/bronze.py
+        - file:
+            path: ../src/procurement/pipeline/silver.py
 
       environment:
         dependencies:
@@ -24,3 +26,4 @@ resources:
         # The bundle uploads conf/ with the other project files.
         procurement.sources_path: ${workspace.file_path}/conf/sources.yml
         procurement.landing_path: /Volumes/${var.catalog}/${var.schema_prefix}ops/landing
+        procurement.silver_schema: ${var.catalog}.${var.schema_prefix}silver

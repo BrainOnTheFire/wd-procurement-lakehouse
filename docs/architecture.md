@@ -82,8 +82,9 @@ supplier:
   load_type: scd2                    # scd2 | scd1 | snapshot
   sequence_by: updated_at
   track_history_columns: [supplier_name, status, payment_terms_code, ...]
-  rules:                             # row-level SQL predicates → expectations + quarantine reason codes
-    NULL_KEY:     "supplier_id IS NOT NULL"
+  types: {updated_at: TIMESTAMP}     # optional: silver casts these text columns with try_cast
+  optional_columns: []               # may be empty; every other column is required
+  rules:                             # BAD_ENUM / OUT_OF_RANGE / RULE_VIOLATION → SQL predicate on silver columns
     BAD_ENUM:     "status IN ('ACTIVE','ON_HOLD','INACTIVE')"
   foreign_keys:                      # checked via a left join before the split (expectations can't run subqueries)
     payment_terms_code: payment_terms
@@ -104,7 +105,17 @@ that silver flattens:
 Bronze does not apply `rename`: it keeps the original names and nesting. The config loader uses it
 to validate column references; silver applies it (stage 4 onwards). A struct whose fields are all
 renamed has no silver column of its own, and fields inside an array cannot be renamed. Keys and
-references of purchase order lines are added to the config in stage 6, `rules` in stage 4.
+references of purchase order lines are added to the config in stage 6.
+
+**Quality settings.** `types` lists the text columns that silver casts (`INT`, `BIGINT`, `BOOLEAN`,
+`DATE`, `TIMESTAMP`, `DECIMAL(p,s)`); a column without an entry keeps its bronze type, and Parquet
+sources take no `types`. Columns are required unless listed in `optional_columns`, so a forgotten
+setting makes the checks stricter; keys and `sequence_by` cannot be optional. `rules` maps
+`BAD_ENUM`, `OUT_OF_RANGE` or `RULE_VIOLATION` to one predicate (join several conditions of the
+same kind with `AND`). `NULL_KEY`, `BAD_TYPE`, `NULL_REQUIRED` and `UNKNOWN_FK` are generated
+from `keys`, `types`, `optional_columns` and `foreign_keys`. A referenced source must have a
+single-column key. A source gets these settings in the stage that builds its silver table:
+`currency`, `payment_terms` and `exchange_rate` in stage 4, the others in stages 5 and 6.
 
 ## 5. Layers inside the pipeline
 
@@ -123,20 +134,46 @@ references of purchase order lines are added to the config in stage 6, `rules` i
   first column, gave `NULL` in `supplier_id` and left the other values in place
   ([query](../tests/integration/stage3_csv_header_check.sql)). Stage 4 can rely on this: such rows
   are `NULL_KEY`. `_rescued_data` stayed `NULL`, so it does not reveal a missing column; the
-  file-level `MISSING_COLUMN` check (§6) needs another signal. Reordered columns were not tested.
+  file-level `MISSING_COLUMN` check uses the row checks instead (§6). Reordered columns were not
+  tested.
 - Metadata columns: `_source_file` (`_metadata.file_path`), `_file_modification_time` (`_metadata.file_modification_time`), `_ingested_at`.
 - Nested JSON (purchase orders) and XML (invoices, `rowTag = Invoice`) stored as read; flattening in silver.
 
 ### silver — validated, typed, versioned
-**Typing:** columns are converted with `try_cast`. A `NULL` result from a non-empty value is
-`BAD_TYPE`; an empty value is a missing value (`NULL_KEY` / `NULL_REQUIRED`). `BAD_TYPE` is evaluated
-before the rules that use the typed value, so one bad value gives one reason.
+**Typing:** `rename` is applied (nested fields are flattened) and the columns in `types` are
+converted with `try_cast`. A `NULL` result from a non-empty value is `BAD_TYPE`; an empty or blank
+value is a missing value (`NULL_KEY` / `NULL_REQUIRED`) and is `NULL` in silver. Other text is not
+changed. `try_cast` follows Spark's parsing, which also accepts some short forms (for example
+`2026-03` as a date).
 
-**Quality split (the quarantine pattern):** first a validation view joins each row to its referenced
-tables and adds `fk_ok_<column>` flags (→ reason `UNKNOWN_FK`); then rules from config produce two outputs:
-- `silver_<source>_clean` — streaming table with `@dp.expect_all_or_drop(rules)`; only valid rows.
-- `quarantine_<source>` — streaming table with the **inverted** rules; adds `reason_code`
-  (first failing rule) and the original record. Expectations alone drop rows silently — this keeps them.
+**Quality split (the quarantine pattern):** first a temporary view `validation_<source>` types each
+row, keeps the values as read in a `_raw` struct, and left-joins the **distinct** keys of every
+referenced silver table into an `fk_ok_<column>` flag (→ reason `UNKNOWN_FK`; an empty reference
+passes and is left to the null checks). [rules.py](../src/procurement/rules.py) then builds the
+checks, which produce two outputs:
+- `silver_<source>_clean` — streaming table with `@dp.expect_all_or_drop(checks)`; only valid rows.
+  An expectation can only use columns of its own table, so this table also holds `_raw` and the
+  `fk_ok_*` flags. `AUTO CDC` leaves them out of the silver table (`except_column_list`, which also
+  drops `_file_modification_time` and `_rescued_data`).
+- `quarantine_<source>` — streaming table with the **inverted** checks: the values as read (silver
+  names, untyped), `reason_code`, `reason_detail`, `_source_file`, `_file_modification_time`,
+  `_ingested_at`, `_rescued_data`. Expectations alone drop rows silently — this keeps them.
+
+Every check is true or false, never `NULL`, and quarantine takes `NOT (all checks)`, so each row
+lands in exactly one of the two. Null checks and `BAD_TYPE` test the value as read; a configured
+rule that evaluates to `NULL` passes. The order is `NULL_KEY`, `BAD_TYPE`, `NULL_REQUIRED`, the
+configured rules (file order), `UNKNOWN_FK`; `reason_code` is the first failure. `reason_detail`
+lists **all** failures, separated by `; `: `CODE:column` for generated checks and
+`CODE (predicate)` for configured ones. Key columns get `NULL_KEY` only, not `NULL_REQUIRED`.
+
+Reading the referenced silver table also makes it an upstream dataset of the view. On `dev`
+(2026-11-27) all 4380 day-0 rows of `exchange_rate` passed the check against `currency`.
+
+A row is checked once, when it is first processed. A row quarantined as `UNKNOWN_FK` stays there
+if the referenced record arrives later (PLAN.md, D4).
+
+Open for stage 5: `spend_category` and `cost_center` reference themselves, so the join above would
+make each table depend on itself. They need another form of the FK check.
 
 **Load patterns:**
 
@@ -149,8 +186,10 @@ tables and adds `fk_ok_<column>` flags (→ reason `UNKNOWN_FK`); then rules fro
 
 **Duplicates:** every silver table is loaded by `AUTO CDC`, so it is the only deduplication
 mechanism. An exact duplicate row is not a quality failure: it passes the rules, and `AUTO CDC`
-keeps one row per key (and version). Both copies carry the same sequence value; that this gives
-exactly one row is to be verified on Databricks when each flow is built (stages 4–6).
+keeps one row per key (and version). Both copies carry the same sequence value. That this gives
+exactly one row was checked for the SCD-1 flow of `exchange_rate` on `dev` (2026-11-27,
+[query 2](../tests/integration/stage4_quality_checks.sql)); the flows of stages 5 and 6 are to be
+verified when they are built.
 
 Purchase orders: one bronze table → two silver flows (header, exploded lines). A PO with any invalid
 line is quarantined as a whole.
@@ -185,9 +224,18 @@ defect: **empty file** (no bronze rows, so the check must start from the files i
 quarantined one by one; their number or share never rejects a file.
 
 `reconcile` does not modify business tables, so `REJECTED` records and reports a bad file but does not
-remove rows that already passed the row rules. In a file without a key column every row is
-quarantined (`NULL_KEY`). How to treat a file that lacks another required column is decided with
-the stage 4 rules and stage 8.
+remove rows that already passed the row rules.
+
+**Missing columns** are not detected on their own. Bronze reads an absent column as `NULL`, so every
+row of such a file is quarantined (`NULL_KEY` for a key column, `NULL_REQUIRED` for another
+required one). Stage 8 marks a file `REJECTED` (`MISSING_COLUMN`) when, for one column `<col>`,
+**100 %** of its rows have `NULL_KEY:<col>` or `NULL_REQUIRED:<col>` as an entry of
+`reason_detail`. It reads `reason_detail`, not `reason_code`, so another defect in a row cannot hide
+the missing column. This is a file-level defect, not a row-share threshold: below 100 % nothing is
+rejected. Limits:
+- a missing **optional** column is not detected: its values are simply `NULL`;
+- a file whose rows all leave the same required column empty is rejected too, for example a one-row
+  file with one blank value. The two cases look the same in bronze.
 
 ## 7. Re-runs and idempotency
 
