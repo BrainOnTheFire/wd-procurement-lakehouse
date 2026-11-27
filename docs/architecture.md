@@ -115,7 +115,8 @@ setting makes the checks stricter; keys and `sequence_by` cannot be optional. `r
 same kind with `AND`). `NULL_KEY`, `BAD_TYPE`, `NULL_REQUIRED` and `UNKNOWN_FK` are generated
 from `keys`, `types`, `optional_columns` and `foreign_keys`. A referenced source must have a
 single-column key. A source gets these settings in the stage that builds its silver table:
-`currency`, `payment_terms` and `exchange_rate` in stage 4, the others in stages 5 and 6.
+`currency`, `payment_terms` and `exchange_rate` in stage 4, the four SCD-2 dimensions in stage 5,
+the facts in stage 6.
 
 ## 5. Layers inside the pipeline
 
@@ -149,8 +150,10 @@ changed. `try_cast` follows Spark's parsing, which also accepts some short forms
 **Quality split (the quarantine pattern):** first a temporary view `validation_<source>` types each
 row, keeps the values as read in a `_raw` struct, and left-joins the **distinct** keys of every
 referenced silver table into an `fk_ok_<column>` flag (→ reason `UNKNOWN_FK`; an empty reference
-passes and is left to the null checks). [rules.py](../src/procurement/rules.py) then builds the
-checks, which produce two outputs:
+passes and is left to the null checks). A reference of a source to itself is the exception (below).
+An SCD-2 table is not filtered on `__END_AT`: nothing is ever deleted, so every key in it has a
+current row. [rules.py](../src/procurement/rules.py) then builds the checks, which produce two
+outputs:
 - `silver_<source>_clean` — streaming table with `@dp.expect_all_or_drop(checks)`; only valid rows.
   An expectation can only use columns of its own table, so this table also holds `_raw` and the
   `fk_ok_*` flags. `AUTO CDC` leaves them out of the silver table (`except_column_list`, which also
@@ -172,8 +175,26 @@ Reading the referenced silver table also makes it an upstream dataset of the vie
 A row is checked once, when it is first processed. A row quarantined as `UNKNOWN_FK` stays there
 if the referenced record arrives later (PLAN.md, D4).
 
-Open for stage 5: `spend_category` and `cost_center` reference themselves, so the join above would
-make each table depend on itself. They need another form of the FK check.
+**Self-references:** `spend_category.parent_category_id` and `cost_center.parent_cost_center_id`
+reference their own source, so a join to the silver table would make the table depend on itself.
+They are checked against the distinct keys of the source's own **bronze** table: every key ever
+received, including a parent that arrives in the same file as its child. This is a weaker check
+than the one against silver:
+- a parent that exists only in a quarantined row counts as known;
+- a row that is its own parent, or part of a longer loop of parents, passes;
+- after a full refresh of the bronze table, only the keys in the reloaded files are known.
+
+Lakeflow accepts this lookup, although the validation view also reads the same bronze table as a
+stream. On `dev` (2026-11-27) all day-0 rows of both sources, whose parents are in the same file,
+passed it.
+
+**SCD-2 history:** only a change of a tracked column starts a new version. Any other change
+updates the version in place: `__START_AT` stays, while `updated_at`, the other untracked columns,
+`_source_file` and `_ingested_at` take the values of the newer record. Untracked columns therefore
+have no history of their own. A record that arrives late, with an older `updated_at`, is filed
+into the history by that value and does not change the current version. This was checked on `dev`
+(2026-11-27) for a stale `supplier` record that arrived in a later pipeline update than the
+current version ([query 2](../tests/integration/stage5_scd2_checks.sql)).
 
 **Load patterns:**
 
@@ -187,9 +208,10 @@ make each table depend on itself. They need another form of the FK check.
 **Duplicates:** every silver table is loaded by `AUTO CDC`, so it is the only deduplication
 mechanism. An exact duplicate row is not a quality failure: it passes the rules, and `AUTO CDC`
 keeps one row per key (and version). Both copies carry the same sequence value. That this gives
-exactly one row was checked for the SCD-1 flow of `exchange_rate` on `dev` (2026-11-27,
-[query 2](../tests/integration/stage4_quality_checks.sql)); the flows of stages 5 and 6 are to be
-verified when they are built.
+exactly one row was checked on `dev` (2026-11-27) for the SCD-1 flow of `exchange_rate`
+([query 2](../tests/integration/stage4_quality_checks.sql)) and the SCD-2 flow of `supplier`
+([query 6](../tests/integration/stage5_scd2_checks.sql)); the flows of stage 6 are to be verified
+when they are built.
 
 Purchase orders: one bronze table → two silver flows (header, exploded lines). A PO with any invalid
 line is quarantined as a whole.

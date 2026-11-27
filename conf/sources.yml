@@ -8,7 +8,7 @@
 # optional_columns  silver columns that may be empty. Every other column is required.
 # rules           BAD_ENUM / OUT_OF_RANGE / RULE_VIOLATION -> SQL predicate on the silver columns.
 #                 NULL_KEY, NULL_REQUIRED, BAD_TYPE and UNKNOWN_FK are generated.
-#                 Sources without a silver table yet get these settings in stages 5 and 6.
+#                 Sources without a silver table yet get these settings in stage 6.
 
 currency:
   format: csv
@@ -58,11 +58,14 @@ location:
   rename:
     address.line1: address_line1
     address.postal_code: postal_code
+  types: {is_active: BOOLEAN, updated_at: TIMESTAMP}
   keys: [location_id]
   load_type: scd2
   sequence_by: updated_at
   track_history_columns:
     [location_name, country_code, city, region, address_line1, postal_code, is_active]
+  rules:
+    BAD_ENUM: "region IN ('NA','EMEA','APAC','LATAM')"
 
 spend_category:
   format: csv
@@ -70,10 +73,14 @@ spend_category:
   schema: >-
     category_id STRING, category_name STRING, parent_category_id STRING, level STRING,
     is_active STRING, updated_at STRING
+  types: {level: INT, is_active: BOOLEAN, updated_at: TIMESTAMP}
+  optional_columns: [parent_category_id]
   keys: [category_id]
   load_type: scd2
   sequence_by: updated_at
   track_history_columns: [category_name, parent_category_id, is_active]
+  rules:
+    OUT_OF_RANGE: "level BETWEEN 1 AND 3"
   foreign_keys:
     parent_category_id: spend_category
 
@@ -84,12 +91,15 @@ supplier:
     supplier_id STRING, supplier_name STRING, tax_id STRING, country_code STRING, city STRING,
     address_line1 STRING, spend_category_id STRING, payment_terms_code STRING,
     default_currency_code STRING, status STRING, contact_email STRING, updated_at STRING
+  types: {updated_at: TIMESTAMP}
   keys: [supplier_id]
   load_type: scd2
   sequence_by: updated_at
   track_history_columns:
     [supplier_name, country_code, city, address_line1, spend_category_id, payment_terms_code,
      default_currency_code, status]
+  rules:
+    BAD_ENUM: "status IN ('ACTIVE','ON_HOLD','INACTIVE')"
   foreign_keys:
     spend_category_id: spend_category
     payment_terms_code: payment_terms
@@ -105,6 +115,8 @@ cost_center:
   rename:
     owner.name: owner_name
     owner.email: owner_email
+  types: {is_active: BOOLEAN, updated_at: TIMESTAMP}
+  optional_columns: [parent_cost_center_id]
   keys: [cost_center_id]
   load_type: scd2
   sequence_by: updated_at

@@ -2,12 +2,15 @@
 
 from pathlib import Path
 
-from procurement.config import load_sources
+import pytest
+
+from procurement.config import load_sources, parse_sources
 from procurement.pipeline.columns import (
     columns_not_in_target,
     fk_flag_expression,
     quarantine_expressions,
     raw_struct_expression,
+    reference_lookup,
     typed_expressions,
     validation_expressions,
 )
@@ -77,6 +80,58 @@ def test_quarantine_has_the_raw_record_the_reason_and_metadata():
         "_ingested_at",
         "_rescued_data",
     ]
+
+
+@pytest.mark.parametrize(
+    ("name", "column", "table", "key"),
+    [
+        ("exchange_rate", "currency_code", "currency", "currency_code"),
+        ("supplier", "spend_category_id", "spend_category", "category_id"),
+        ("supplier", "default_currency_code", "currency", "currency_code"),
+        ("cost_center", "location_id", "location", "location_id"),
+    ],
+)
+def test_a_foreign_key_is_looked_up_in_the_silver_table(name, column, table, key):
+    assert reference_lookup(CONFIG[name], column, CONFIG, "cat.silver") == (
+        f"cat.silver.{table}",
+        f"`{key}` AS `_ref_{column}`",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "column", "key"),
+    [
+        ("spend_category", "parent_category_id", "category_id"),
+        ("cost_center", "parent_cost_center_id", "cost_center_id"),
+    ],
+)
+def test_a_self_reference_is_looked_up_in_the_own_bronze_table(name, column, key):
+    assert reference_lookup(CONFIG[name], column, CONFIG, "cat.silver") == (
+        f"bronze_{name}",
+        f"`{key}` AS `_ref_{column}`",
+    )
+
+
+def test_a_self_reference_uses_the_bronze_path_of_a_renamed_key():
+    sources = parse_sources(
+        {
+            "node": {
+                "format": "xml",
+                "reader_options": {"rowTag": "Node"},
+                "schema": "NodeId STRING, ParentId STRING",
+                "rename": {"NodeId": "node_id", "ParentId": "parent_id"},
+                "keys": ["node_id"],
+                "load_type": "scd1",
+                "sequence_by": "_file_modification_time",
+                "foreign_keys": {"parent_id": "node"},
+            }
+        }
+    )
+
+    assert reference_lookup(sources["node"], "parent_id", sources, "cat.silver") == (
+        "bronze_node",
+        "`NodeId` AS `_ref_parent_id`",
+    )
 
 
 def test_an_empty_foreign_key_is_not_unknown():

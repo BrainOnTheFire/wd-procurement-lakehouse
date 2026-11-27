@@ -20,6 +20,7 @@ from procurement.pipeline.columns import (
     quarantine_expressions,
     quarantine_table_name,
     reference_alias,
+    reference_lookup,
     silver_table_name,
     validation_expressions,
     validation_view_name,
@@ -35,8 +36,16 @@ from procurement.rules import (
 )
 
 # Sources that have a silver table so far. A source can be added once every table it
-# references is here. Stage 5 adds the SCD-2 dimensions, stage 6 the facts.
-SILVER_SOURCES = ("currency", "payment_terms", "exchange_rate")
+# references is here. Stage 6 adds the facts.
+SILVER_SOURCES = (
+    "currency",
+    "payment_terms",
+    "exchange_rate",
+    "location",
+    "spend_category",
+    "supplier",
+    "cost_center",
+)
 
 spark = SparkSession.builder.getOrCreate()
 
@@ -49,15 +58,14 @@ def define_validation_view(source: SourceConfig, all_sources: dict, silver_schem
         )
         # Expectations cannot run subqueries, so each foreign key becomes a flag through a
         # left join. Reading the referenced table here also makes Lakeflow update it first.
-        for column, target in source.foreign_keys.items():
-            referenced = all_sources[target]
+        # A self-reference reads bronze (see reference_lookup).
+        for column in source.foreign_keys:
             alias = reference_alias(column)
-            # Distinct: an SCD-2 table has several rows per key, which must not repeat ours.
-            keys = (
-                spark.read.table(silver_table_name(silver_schema, referenced))
-                .selectExpr(f"`{referenced.keys[0]}` AS `{alias}`")
-                .distinct()
-            )
+            table, key_expression = reference_lookup(source, column, all_sources, silver_schema)
+            # Distinct: bronze and SCD-2 tables have several rows per key, which must not
+            # repeat ours. Nothing is ever deleted, so every key of an SCD-2 table has a
+            # current row.
+            keys = spark.read.table(table).selectExpr(key_expression).distinct()
             rows = (
                 rows.join(keys, rows[column] == keys[alias], "left")
                 .selectExpr("*", f"{fk_flag_expression(column)} AS {fk_flag_column(column)}")
@@ -108,6 +116,26 @@ def define_scd1_table(source: SourceConfig, silver_schema: str) -> None:
     )
 
 
+def define_scd2_table(source: SourceConfig, silver_schema: str) -> None:
+    """One row per version of a key, valid from `__START_AT` to `__END_AT` (NULL: current).
+
+    Only a change of a tracked column starts a new version; any other change updates the
+    version in place. A record that arrives late is filed into the history by `sequence_by`.
+    Also removes duplicates.
+    """
+    target = silver_table_name(silver_schema, source)
+    dp.create_streaming_table(name=target, comment=f"History of {source.name} records.")
+    dp.create_auto_cdc_flow(
+        target=target,
+        source=clean_table_name(silver_schema, source),
+        keys=list(source.keys),
+        sequence_by=source.sequence_by,
+        stored_as_scd_type=2,
+        track_history_column_list=list(source.track_history_columns),
+        except_column_list=columns_not_in_target(source),
+    )
+
+
 # Both values come from `configuration` in resources/pipeline.yml.
 sources = load_sources(spark.conf.get("procurement.sources_path"))
 silver = spark.conf.get("procurement.silver_schema")
@@ -116,7 +144,7 @@ for name in SILVER_SOURCES:
     source_config = sources[name]
     define_validation_view(source_config, sources, silver)
     define_quality_split(source_config, silver)
-    # `snapshot` is loaded like `scd1`: the latest file wins. SCD-2 arrives in stage 5.
-    if source_config.load_type not in ("scd1", "snapshot"):
-        raise NotImplementedError(f"no silver load for {source_config.load_type!r} yet")
-    define_scd1_table(source_config, silver)
+    if source_config.load_type == "scd2":
+        define_scd2_table(source_config, silver)
+    else:  # `snapshot` is loaded like `scd1`: the latest file wins
+        define_scd1_table(source_config, silver)

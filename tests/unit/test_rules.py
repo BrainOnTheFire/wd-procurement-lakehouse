@@ -184,3 +184,65 @@ def test_reason_detail_lists_every_check_and_escapes_quotes(checks):
 )
 def test_checks_of_the_stage_4_sources(name, expected):
     assert [check.name for check in build_checks(CONFIG[name])] == expected
+
+
+def required(*columns):
+    return [f"NULL_REQUIRED__{column}" for column in columns]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "location",
+            [
+                "NULL_KEY__location_id",
+                "BAD_TYPE__is_active",
+                "BAD_TYPE__updated_at",
+                *required("location_name", "country_code", "city", "region"),
+                *required("address_line1", "postal_code", "is_active", "updated_at"),
+                "BAD_ENUM",
+            ],
+        ),
+        (
+            "spend_category",
+            [
+                "NULL_KEY__category_id",
+                "BAD_TYPE__level",
+                "BAD_TYPE__is_active",
+                "BAD_TYPE__updated_at",
+                *required("category_name", "level", "is_active", "updated_at"),
+                "OUT_OF_RANGE",
+                "UNKNOWN_FK__parent_category_id",
+            ],
+        ),
+        (
+            "supplier",
+            [
+                "NULL_KEY__supplier_id",
+                "BAD_TYPE__updated_at",
+                *required("supplier_name", "tax_id", "country_code", "city", "address_line1"),
+                *required("spend_category_id", "payment_terms_code", "default_currency_code"),
+                *required("status", "contact_email", "updated_at"),
+                "BAD_ENUM",
+                "UNKNOWN_FK__spend_category_id",
+                "UNKNOWN_FK__payment_terms_code",
+                "UNKNOWN_FK__default_currency_code",
+            ],
+        ),
+        (
+            "cost_center",
+            [
+                "NULL_KEY__cost_center_id",
+                "BAD_TYPE__is_active",
+                "BAD_TYPE__updated_at",
+                *required("cost_center_name", "owner_name", "owner_email", "location_id"),
+                *required("is_active", "updated_at"),
+                "UNKNOWN_FK__parent_cost_center_id",
+                "UNKNOWN_FK__location_id",
+            ],
+        ),
+    ],
+)
+def test_checks_of_the_scd2_dimensions(name, expected):
+    assert [check.name for check in build_checks(CONFIG[name])] == expected
