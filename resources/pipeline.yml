@@ -1,0 +1,26 @@
+# The only pipeline of the project: Free Edition allows one active pipeline per type.
+# It will hold all layers; stage 3 adds bronze.
+resources:
+  pipelines:
+    procurement_pipeline:
+      name: procurement_pipeline
+      serverless: true
+      continuous: false # triggered: process the new files, then stop
+
+      # Default location of the tables. Later layers publish to silver and gold by using
+      # fully qualified names.
+      catalog: ${var.catalog}
+      schema: ${var.schema_prefix}bronze
+
+      libraries:
+        - file:
+            path: ../src/procurement/pipeline/bronze.py
+
+      environment:
+        dependencies:
+          - ../dist/*.whl
+
+      configuration:
+        # The bundle uploads conf/ with the other project files.
+        procurement.sources_path: ${workspace.file_path}/conf/sources.yml
+        procurement.landing_path: /Volumes/${var.catalog}/${var.schema_prefix}ops/landing

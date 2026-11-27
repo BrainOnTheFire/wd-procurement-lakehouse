@@ -58,6 +58,7 @@ wd-procurement-lakehouse/
 │   ├── config.py                 # load + validate sources.yml (pure Python, unit-tested)
 │   ├── rules.py                  # rules → expectation dicts, inverted quarantine predicates, reason_code expr
 │   ├── pipeline/                 # pipeline source code (generated from config)
+│   │   ├── options.py            # Auto Loader options (pure Python, unit-tested)
 │   │   ├── bronze.py
 │   │   ├── silver.py
 │   │   └── gold.py
@@ -124,7 +125,7 @@ manifest to test against.
 | 0 Skeleton & tooling | ✅ done |
 | 1 Generator | ✅ done; `generate_data` (`small`, day0) ran on `dev`: 10 source files in `ops.landing`, the manifest in `ops.manifests` |
 | 2 UC setup | ✅ done; `setup` ran twice on `dev` (catalog created by the first run, nothing changed by the second) |
-| 3 Pipeline: bronze | ⬜ |
+| 3 Pipeline: bronze | ✅ done; on `dev` the first update wrote 5705 rows (day0) into 10 bronze tables, the second wrote 0; CSV columns are matched by header name |
 | 4 Pipeline: quality + reference | ⬜ |
 | 5 Pipeline: SCD-2 dimensions | ⬜ |
 | 6 Pipeline: facts | ⬜ |

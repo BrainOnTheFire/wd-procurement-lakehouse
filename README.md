@@ -92,6 +92,20 @@ databricks bundle run generate_data -t dev
 databricks bundle run generate_data -t dev --params run=delta,day=1
 ```
 
+### Pipeline
+
+A deploy also creates `procurement_pipeline` ([resources/pipeline.yml](resources/pipeline.yml)),
+a serverless, triggered Lakeflow Declarative Pipeline. For now it holds the bronze layer: one
+streaming table per source in [conf/sources.yml](conf/sources.yml), loaded by Auto Loader from
+`ops.landing/<source>/`. Run it after `generate_data`, because every source folder must exist:
+
+```bash
+databricks bundle run procurement_pipeline -t dev
+```
+
+Each update loads only new files. The SQL checks of the deployed tables are in
+[tests/integration/](tests/integration/).
+
 ### CI
 
 [ci.yml](.github/workflows/ci.yml) runs on every pull request: ruff, pytest and
