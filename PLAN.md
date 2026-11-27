@@ -121,7 +121,7 @@ manifest to test against.
 
 | Stage | Status |
 |---|---|
-| 0 Skeleton & tooling | 🟨 files ready; local checks and `bundle validate` (dev, prod) pass; pending green CI on a PR and `bundle deploy -t dev` |
+| 0 Skeleton & tooling | ✅ done |
 | 1 Generator | ⬜ |
 | 2 UC setup | ⬜ |
 | 3 Pipeline: bronze | ⬜ |
