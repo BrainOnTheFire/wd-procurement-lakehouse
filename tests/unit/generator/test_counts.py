@@ -104,6 +104,9 @@ def test_small_delta_volumes_hold_for_every_supported_day(seed):
         assert len(batch.rows["supplier_invoice"]) == 4 + 8 + 1, day
         assert len(batch.rows["invoice_payment"]) == 4, day
 
+    for key, invoice in world.invoices.items():
+        total = invoice["amount"] + invoice["tax_amount"]
+        assert (invoice["status"] == "PAID") == (world.paid.get(key, 0) >= total), key
     assert len(world.suppliers) == 30 + MAX_DAY
     assert set(batch.rows) <= set(SOURCES)
 

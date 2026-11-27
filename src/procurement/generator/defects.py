@@ -21,6 +21,7 @@ from procurement.generator.writers import to_json_value
 
 QUARANTINED = "QUARANTINED"
 DEDUPED = "DEDUPED"
+FILE_REJECTED = "FILE_REJECTED"  # a whole file with no row to quarantine
 
 BAD_DATE = "2026-13-45"
 UNKNOWN_SUPPLIER_ID = "SUP-99999"
@@ -232,9 +233,11 @@ def bad_supplier_file(ctx: Context, kind: str) -> tuple[list[dict], tuple[str, .
     columns = SOURCES["supplier"].columns
     if kind == "empty":
         entry = {"reason_code": "EMPTY_FILE", "detail": "header only, no data rows"}
+        outcome = FILE_REJECTED
         rows: list[dict] = []
     elif kind == "missing_column":
         entry = {"reason_code": "MISSING_COLUMN", "detail": "column supplier_id is absent"}
+        outcome = QUARANTINED  # every row lacks its key
         columns = tuple(c for c in columns if c != "supplier_id")
         rng = rng_for(ctx.seed, "bad_file", ctx.day)
         rows = [
@@ -248,7 +251,7 @@ def bad_supplier_file(ctx: Context, kind: str) -> tuple[list[dict], tuple[str, .
     entry = {
         "source": "supplier",
         **entry,
-        "expected_outcome": QUARANTINED,
+        "expected_outcome": outcome,
         "row_count": len(rows),
     }
     return rows, columns, entry

@@ -68,25 +68,42 @@ def test_expected_changes_point_at_the_right_records(landing, manifests):
                 assert record[column] == change["record"][column]
 
 
-@pytest.mark.parametrize(
-    ("attribute", "source", "transitions"),
-    [
-        ("purchase_orders", "purchase_order", PO_NEXT),
-        ("invoices", "supplier_invoice", INVOICE_NEXT),
-    ],
-)
-def test_status_updates_move_forward_with_newer_timestamp(attribute, source, transitions):
+def updated_rows(source, attribute):
+    """(previous, new) pairs of the day 1 updates, without the out-of-order record."""
     before, _ = build(42, "small", 0)
     _, batch = build(42, "small", 1)
     previous = getattr(before, attribute)
     stale = {id(c.row) for c in batch.changes}
-    key = next(iter(previous.values()))
-    key_column = next(iter(key))
+    key_column = next(iter(next(iter(previous.values()))))
+    return [
+        (previous[r[key_column]], r)
+        for r in batch.rows[source]
+        if r[key_column] in previous and id(r) not in stale
+    ]
 
-    updates = [r for r in batch.rows[source] if r[key_column] in previous and id(r) not in stale]
+
+def test_po_status_updates_move_forward_with_newer_timestamp():
+    updates = updated_rows("purchase_order", "purchase_orders")
 
     assert updates
-    for row in updates:
-        old = previous[row[key_column]]
-        assert row["status"] in transitions[old["status"]]
-        assert row["updated_at"] > old["updated_at"]
+    for old, new in updates:
+        assert new["status"] in PO_NEXT[old["status"]]
+        assert new["updated_at"] > old["updated_at"]
+
+
+def test_invoice_updates_are_payments_status_steps_or_later_due_dates():
+    updates = updated_rows("supplier_invoice", "invoices")
+
+    assert updates
+    for old, new in updates:
+        assert new["updated_at"] > old["updated_at"]
+        changed = {k for k in new if new[k] != old[k]} - {"updated_at"}
+        if changed == {"due_date"}:
+            assert old["status"] == "APPROVED"
+            assert new["due_date"] > old["due_date"]
+        else:
+            assert changed == {"status"}
+            if new["status"] == "PAID":
+                assert old["status"] == "APPROVED"
+            else:
+                assert new["status"] in INVOICE_NEXT[old["status"]]

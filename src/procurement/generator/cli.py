@@ -12,6 +12,10 @@ from procurement.generator.run import generate
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Generate synthetic procurement source files.")
     parser.add_argument("--output", required=True, help="local folder or /Volumes/... path")
+    parser.add_argument(
+        "--manifest-output",
+        help="folder for expected_rejections.json (default: <output>/_manifest)",
+    )
     parser.add_argument("--scale", choices=sorted(SCALES), default="small")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--run", choices=("day0", "delta"), default="day0")
@@ -43,6 +47,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         seed=args.seed,
         day=args.day,
         bad_file=None if args.bad_file == "none" else args.bad_file,
+        manifest_output=Path(args.manifest_output) if args.manifest_output else None,
     )
     for file in manifest["files"]:
         print(f"{file['records']:>8}  {file['file']}")

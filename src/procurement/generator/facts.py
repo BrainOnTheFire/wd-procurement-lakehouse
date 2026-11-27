@@ -33,14 +33,13 @@ PO_NEXT = {
 }
 
 INVOICE_STATUSES = ("RECEIVED", "APPROVED", "PAID", "DISPUTED", "VOID")
-INVOICE_DAY0_WEIGHTS = {"RECEIVED": 0.08, "APPROVED": 0.25, "PAID": 0.62, "DISPUTED": 0.03,
-                        "VOID": 0.02}  # fmt: skip
+# PAID is never drawn or picked: an APPROVED invoice becomes PAID once payments cover its total.
+INVOICE_DAY0_WEIGHTS = {"RECEIVED": 0.08, "APPROVED": 0.87, "DISPUTED": 0.03, "VOID": 0.02}
+# Only unpaid invoices can be disputed or voided.
 INVOICE_NEXT = {
     "RECEIVED": ("APPROVED", "DISPUTED"),
-    "APPROVED": ("PAID", "DISPUTED"),
     "DISPUTED": ("APPROVED", "VOID"),
 }
-PAYABLE_STATUSES = ("APPROVED", "PAID")
 NON_PO_SHARE = 0.05
 # Share of updates that take the normal next step. Cancellations and disputes must stay rare,
 # or open records run out and later deltas shrink.
@@ -150,11 +149,15 @@ def _add_payments(
     count: int,
     open_ids: list[str],
     payment_date_for,
-) -> None:
-    """Pay random open invoices, in full or partially. Stops early if nothing is left to pay."""
+) -> list[str]:
+    """Pay random open invoices, in full or partially. Stops early if nothing is left to pay.
+
+    Returns the invoices that are now fully paid; the caller marks them PAID.
+    """
+    fully_paid: list[str] = []
     for _ in range(count):
         if not open_ids:
-            return
+            break
         index = rng.randrange(len(open_ids))
         invoice = world.invoices[open_ids[index]]
         due = outstanding(world, invoice)
@@ -166,15 +169,17 @@ def _add_payments(
         world.paid[invoice["invoice_id"]] = world.paid.get(invoice["invoice_id"], 0) + amount
         batch.add("invoice_payment", row)
         if amount == due:
+            fully_paid.append(invoice["invoice_id"])
             open_ids[index] = open_ids[-1]
             open_ids.pop()
+    return fully_paid
 
 
 def _open_invoice_ids(world: World) -> list[str]:
     return [
         key
         for key, invoice in world.invoices.items()
-        if invoice["status"] in PAYABLE_STATUSES and outstanding(world, invoice) > 0
+        if invoice["status"] == "APPROVED" and outstanding(world, invoice) > 0
     ]
 
 
@@ -216,10 +221,9 @@ def build_day0(seed: int, scale: Scale, world: World, batch: Batch) -> None:
             supplier_ids,
         )
         world.invoices[row["invoice_id"]] = row
-        batch.add("supplier_invoice", row)
 
     rng = rng_for(seed, "invoice_payment", 0)
-    _add_payments(
+    fully_paid = _add_payments(
         rng,
         world,
         batch,
@@ -227,6 +231,20 @@ def build_day0(seed: int, scale: Scale, world: World, batch: Batch) -> None:
         _open_invoice_ids(world),
         lambda invoice: random_date(rng, invoice["invoice_date"], BASE_DATE),
     )
+    last_payment: dict[str, date] = {}
+    for payment in world.payments.values():
+        previous = last_payment.get(payment["invoice_id"], payment["payment_date"])
+        last_payment[payment["invoice_id"]] = max(previous, payment["payment_date"])
+    for key in fully_paid:
+        paid_on = random_date(rng, last_payment[key], BASE_DATE)
+        world.invoices[key] = {
+            **world.invoices[key],
+            "status": "PAID",
+            "updated_at": time_on(rng, paid_on),
+        }
+    # Day0 is a snapshot, so each invoice appears once, with its status after the payments.
+    for row in world.invoices.values():
+        batch.add("supplier_invoice", row)
 
 
 def _next_status(rng: random.Random, options: tuple[str, ...]) -> str:
@@ -235,39 +253,73 @@ def _next_status(rng: random.Random, options: tuple[str, ...]) -> str:
     return rng.choice(options[1:])
 
 
-def _status_updates(
-    rng: random.Random,
-    batch: Batch,
-    source: str,
-    table: dict[str, dict],
-    transitions: dict[str, tuple[str, ...]],
-    all_statuses: tuple[str, ...],
-    count: int,
-    today: date,
+def _update(batch: Batch, source: str, table: dict[str, dict], key: str, updates: dict) -> None:
+    table[key] = {**table[key], **updates}
+    batch.add(source, table[key])
+
+
+def _send_stale_record(
+    rng: random.Random, batch: Batch, source: str, previous: dict, statuses: tuple[str, ...]
 ) -> None:
-    """Move `count` records one status forward, and send one stale record for another one."""
-    movable = [key for key, row in table.items() if row["status"] in transitions]
-    picked = rng.sample(movable, min(count + 1, len(movable)))
-    *to_update, stale = picked
-
-    for key in to_update:
-        row = {
-            **table[key],
-            "status": _next_status(rng, transitions[table[key]["status"]]),
-            "updated_at": time_on(rng, today),
-        }
-        table[key] = row
-        batch.add(source, row)
-
-    # Older than the current version, so SEQUENCE BY updated_at must ignore it.
-    previous = table[stale]
+    """Emit a record older than the current version, so SEQUENCE BY updated_at must ignore it."""
     row = {
         **previous,
-        "status": other_than(rng, all_statuses, previous["status"]),
+        "status": other_than(rng, statuses, previous["status"]),
         "updated_at": previous["updated_at"] - timedelta(hours=1),
     }
     batch.add(source, row)
     batch.changes.append(Change(source, "OUT_OF_ORDER", "IGNORED", row=row, previous=previous))
+
+
+def _update_purchase_orders(
+    rng: random.Random, world: World, batch: Batch, count: int, today: date
+) -> None:
+    """Move `count` orders one status forward, and send one stale record for another one."""
+    table = world.purchase_orders
+    movable = [key for key, row in table.items() if row["status"] in PO_NEXT]
+    *to_update, stale = rng.sample(movable, min(count + 1, len(movable)))
+    for key in to_update:
+        status = _next_status(rng, PO_NEXT[table[key]["status"]])
+        updates = {"status": status, "updated_at": time_on(rng, today)}
+        _update(batch, "purchase_order", table, key, updates)
+    _send_stale_record(rng, batch, "purchase_order", table[stale], PO_STATUSES)
+
+
+def _update_invoices(
+    rng: random.Random,
+    world: World,
+    batch: Batch,
+    count: int,
+    today: date,
+    fully_paid: list[str],
+    still_open: list[str],
+) -> None:
+    """Emit `count` invoice updates and one stale record.
+
+    Invoices fully paid today come first (they become PAID), then status steps of unpaid
+    invoices. If there are too few of those, open invoices get a later due date.
+    """
+    table = world.invoices
+    remaining = max(0, count - len(fully_paid))
+    movable = [key for key, row in table.items() if row["status"] in INVOICE_NEXT]
+    stepped = rng.sample(movable, min(remaining, len(movable)))
+    remaining -= len(stepped)
+    extended = rng.sample(still_open, min(remaining, len(still_open)))
+
+    updates = {key: {"status": "PAID"} for key in fully_paid}
+    for key in stepped:
+        updates[key] = {"status": _next_status(rng, INVOICE_NEXT[table[key]["status"]])}
+    for key in extended:
+        updates[key] = {"due_date": table[key]["due_date"] + timedelta(days=rng.randint(7, 30))}
+
+    stale = rng.choice([key for key in table if key not in updates])
+    for key, change in updates.items():
+        _update(
+            batch, "supplier_invoice", table, key, {**change, "updated_at": time_on(rng, today)}
+        )
+    # A stale PAID record would contradict the payments, so PAID is not used for it.
+    statuses = tuple(s for s in INVOICE_STATUSES if s != "PAID")
+    _send_stale_record(rng, batch, "supplier_invoice", table[stale], statuses)
 
 
 def apply_delta(
@@ -279,16 +331,7 @@ def apply_delta(
     so no reference depends on the processing order inside one pipeline update.
     """
     rng = rng_for(seed, "purchase_order", day)
-    _status_updates(
-        rng,
-        batch,
-        "purchase_order",
-        world.purchase_orders,
-        PO_NEXT,
-        PO_STATUSES,
-        draw(rng, scale.updated_purchase_orders),
-        today,
-    )
+    _update_purchase_orders(rng, world, batch, draw(rng, scale.updated_purchase_orders), today)
     category_ids = world.leaf_categories()
     for _ in range(draw(rng, scale.new_purchase_orders)):
         row = new_purchase_order(
@@ -305,19 +348,15 @@ def apply_delta(
         world.purchase_orders[row["po_id"]] = row
         batch.add("purchase_order", row)
 
-    open_ids = _open_invoice_ids(world)  # before today's invoice changes
+    # Payments come first: they decide which invoices turn PAID today.
+    open_ids = _open_invoice_ids(world)  # approved before today
+    rng = rng_for(seed, "invoice_payment", day)
+    count = draw(rng, scale.new_payments)
+    fully_paid = _add_payments(rng, world, batch, count, open_ids, lambda _: today)
 
     rng = rng_for(seed, "supplier_invoice", day)
-    _status_updates(
-        rng,
-        batch,
-        "supplier_invoice",
-        world.invoices,
-        INVOICE_NEXT,
-        INVOICE_STATUSES,
-        draw(rng, scale.updated_invoices),
-        today,
-    )
+    count = draw(rng, scale.updated_invoices)
+    _update_invoices(rng, world, batch, count, today, fully_paid, still_open=open_ids)
     eligible = [
         world.purchase_orders[key]
         for key in existing["purchase_orders"]
@@ -337,6 +376,3 @@ def apply_delta(
         )
         world.invoices[row["invoice_id"]] = row
         batch.add("supplier_invoice", row)
-
-    rng = rng_for(seed, "invoice_payment", day)
-    _add_payments(rng, world, batch, draw(rng, scale.new_payments), open_ids, lambda _: today)

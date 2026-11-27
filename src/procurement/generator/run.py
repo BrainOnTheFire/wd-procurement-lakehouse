@@ -77,11 +77,17 @@ def build(seed: int, scale_name: str, day: int) -> tuple[World, Batch]:
 
 
 def generate(
-    output: Path, scale_name: str, seed: int, day: int, bad_file: str | None = None
+    output: Path,
+    scale_name: str,
+    seed: int,
+    day: int,
+    bad_file: str | None = None,
+    manifest_output: Path | None = None,
 ) -> dict:
     """Write the files of one run under `output` and return the manifest.
 
-    Day0 is clean; every delta contains bad rows. The manifest is written last.
+    Day0 is clean; every delta contains bad rows. The manifest is written last, under
+    `manifest_output` (default: `<output>/_manifest`). File names in it are relative to `output`.
     """
     world, batch = build(seed, scale_name, day)
     today = business_date(day)
@@ -145,7 +151,8 @@ def generate(
         name = write("supplier", rows, drop + timedelta(seconds=1), columns)
         manifest["bad_files"].append({"file": name, **entry})
 
-    path = output / MANIFEST_DIR / manifest["run"] / MANIFEST_NAME
+    manifest_root = manifest_output or output / MANIFEST_DIR
+    path = manifest_root / manifest["run"] / MANIFEST_NAME
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes((json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
     return manifest

@@ -26,6 +26,28 @@ uv run ruff format --check .  # drop --check to apply formatting
 there [breaks the session](https://docs.databricks.com/aws/en/compute/serverless/dependencies),
 so do not move it to the runtime dependencies.
 
+### Data generator
+
+Plain Python (stdlib + pyarrow), no Spark. It writes source files to a local folder:
+
+```bash
+uv run python -m procurement.generator.cli --output data/generated                    # day0
+uv run python -m procurement.generator.cli --output data/generated --run delta --day 1
+```
+
+| Option | Values (default first) |
+|---|---|
+| `--scale` | `small`, `full` ([row counts](docs/data_model.md#1-overview)) |
+| `--seed` | `42`; the same arguments give the same files |
+| `--run` / `--day` | `day0`, or `delta` with `--day 1`…`365` |
+| `--bad-file` | `none`, `empty`, `missing_column`: one extra bad supplier file |
+| `--manifest-output` | `<output>/_manifest` |
+
+Each run writes `<source>/<source>_<timestamp>.<ext>` files and
+`<manifest-output>/<run>/expected_rejections.json`, which lists every injected defect and its
+expected outcome. A delta does not need the files of earlier runs: it replays them in memory, so
+later days of the `full` scale take noticeably longer.
+
 ### Databricks authentication
 
 Log in once; the CLI stores the profile in `~/.databrickscfg`, outside the repo:
@@ -46,7 +68,17 @@ databricks bundle deploy -t dev
 
 `dev` is the default target and uses the schema prefix `dev_`; `prod` uses no prefix.
 The catalog defaults to `workspace`; to use another one, pass `--var="catalog=<name>"`.
-The bundle has no resources yet, so a deploy only uploads the project files.
+A deploy builds the project wheel with `uv build` and creates the jobs in
+[resources/jobs.yml](resources/jobs.yml).
+
+The `generate_data` job writes data to the `ops.landing` Volume and manifests to the `ops.manifests`
+Volume (with the schema prefix, e.g. `dev_ops`). **These Volumes are created by the setup job, which
+is not built yet** (stage 2), so the job cannot run successfully before then. Afterwards:
+
+```bash
+databricks bundle run generate_data -t dev
+databricks bundle run generate_data -t dev --params run=delta,day=1
+```
 
 ### CI
 

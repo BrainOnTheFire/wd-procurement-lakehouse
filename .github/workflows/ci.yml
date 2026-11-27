@@ -15,7 +15,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@v10.4.0
 
-      # Tests will start local Spark from stage 1 on; PySpark 4.0 needs Java 17+.
+      # For tests marked "spark" (none yet), which start local Spark; PySpark 4.0 needs Java 17+.
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

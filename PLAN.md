@@ -87,14 +87,14 @@ Each stage = one PR (or a few small ones). **DoD** = definition of done.
 | # | Stage | Content | DoD |
 |---|---|---|---|
 | 0 | Skeleton & tooling | `pyproject.toml`, ruff, pytest, empty package, `databricks.yml` with `dev`/`prod`, `ci.yml` (lint + tests + `bundle validate`) | green CI on a PR; `databricks bundle deploy -t dev` works from laptop |
-| 1 | Generator | day0 + delta for all 10 sources, `small`/`full` scale, fixed seed, bad-row injection, `expected_rejections.json`; runnable locally and as job `generate_data` writing to the Volume | same seed → identical files; unit tests on counts, formats, injected defects |
-| 2 | UC setup | job `setup`: schemas, `landing` Volume, `ops` tables | deploy + run on `dev` creates all objects; re-run is a no-op |
+| 1 | Generator | day0 + delta (day0 only for `currency`, `payment_terms`), `small`/`full` scale, fixed seed, bad-row injection, `expected_rejections.json`; no Spark; runnable locally and as job `generate_data` writing to the Volume | same seed → identical files; unit tests on counts, formats, injected defects |
+| 2 | UC setup | job `setup`: schemas, `landing` and `manifests` Volumes, `ops` tables | deploy + run on `dev` creates all objects; re-run is a no-op; `generate_data` runs on `dev`: data lands in `landing`, the manifest in `manifests` |
 | 3 | Pipeline: bronze | `sources.yml` + config loader; pipeline generating bronze streaming tables for CSV/JSON/XML/Parquet with metadata columns | drop day0 → 10 bronze tables visible in the pipeline graph; second update with no new files loads 0 rows |
-| 4 | Pipeline: quality + reference | `rules.py`; validation view (FK flags) → `silver_*_clean` (expect_all_or_drop) + `quarantine_*` (inverted rules + reason_code); silver for currency, payment_terms, exchange_rate | unit tests for rule → predicate/reason generation; injected defects for these sources appear in quarantine |
-| 5 | Pipeline: SCD-2 dimensions | `AUTO CDC … SCD TYPE 2` for location, spend_category, supplier, cost_center with `TRACK HISTORY ON` | after day0 + delta: expected number of versions per changed key; untracked column change creates no version |
-| 6 | Pipeline: facts | PO header + exploded lines, invoice XML, payments Parquet; `AUTO CDC … SCD TYPE 1` with `SEQUENCE BY updated_at` | status updates applied; out-of-order update ignored; quarantine contents = generator manifest |
+| 4 | Pipeline: quality + reference | `rules.py`; validation view (FK flags) → `silver_*_clean` (expect_all_or_drop) + `quarantine_*` (inverted rules + reason_code); typing with `try_cast`; silver for currency, payment_terms, exchange_rate (`AUTO CDC … SCD TYPE 1`) | unit tests for rule → predicate/reason generation; injected `exchange_rate` defects with outcome `QUARANTINED` appear in quarantine, `DEDUPED` ones appear once in silver (`currency` and `payment_terms` have no deltas, so no injected defects) |
+| 5 | Pipeline: SCD-2 dimensions | `AUTO CDC … SCD TYPE 2` for location, spend_category, supplier, cost_center with `TRACK HISTORY ON` | after day0 + delta: expected number of versions per changed key (an out-of-order supplier record adds a historical version and leaves the current one unchanged); untracked column change creates no version |
+| 6 | Pipeline: facts | PO header + exploded lines, invoice XML, payments Parquet; `AUTO CDC … SCD TYPE 1` with `SEQUENCE BY updated_at` (payments: `_file_modification_time`) | status updates applied; out-of-order update ignored; quarantine contents = manifest entries with outcome `QUARANTINED`; `DEDUPED` rows appear once |
 | 7 | Pipeline: gold | 3 materialized views incl. point-in-time join | integration test: known supplier payment-terms change reflected correctly in `fct_spend` |
-| 8 | Job & ops | job `procurement_ingest`: file arrival trigger → `ingest_pipeline` → `reconcile` (`ALL_DONE`) → `notify_on_failure` (`AT_LEAST_ONE_FAILED`); `max_concurrent_runs: 1`; ops tables + event-log metrics | generate delta → job starts by itself → all layers updated → `ingestion_log` rows reconcile; a broken file makes `reconcile` fail and notify run |
+| 8 | Job & ops | job `procurement_ingest`: file arrival trigger → `ingest_pipeline` → `reconcile` (`ALL_DONE`) → `notify_on_failure` (`AT_LEAST_ONE_FAILED`); `max_concurrent_runs: 1`; ops tables + event-log metrics; files rejected only for file-level defects (no row-share threshold) | generate delta → job starts by itself → all layers updated → `ingestion_log` rows reconcile (`rows_bronze = rows_silver_clean + rows_quarantined`); a broken file makes `reconcile` fail and notify run |
 | 9 | CD & polish | `cd.yml`: deploy `prod` on merge to `main` + smoke run; README with both diagrams + demo script; `runbook.md` | merge to main deploys and passes smoke run; README explains the project in < 2 min |
 | 10 | *Bonus*: manual SCD-2 | `scd2_manual.py` (hash + MERGE) for `supplier`, unit tests, comparison section in README | same input → same versions as AUTO CDC output |
 
@@ -122,7 +122,7 @@ manifest to test against.
 | Stage | Status |
 |---|---|
 | 0 Skeleton & tooling | ✅ done |
-| 1 Generator | ⬜ |
+| 1 Generator | 🟨 generator, unit tests and `generate_data` job definition done; `bundle validate` (dev, prod) passes; not deployed yet; the job run writing to the Volume is checked in stage 2 |
 | 2 UC setup | ⬜ |
 | 3 Pipeline: bronze | ⬜ |
 | 4 Pipeline: quality + reference | ⬜ |

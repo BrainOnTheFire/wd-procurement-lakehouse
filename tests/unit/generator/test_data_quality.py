@@ -154,14 +154,25 @@ def test_category_hierarchy_has_three_consistent_levels(valid):
             assert int(categories[parent]["level"]) == int(record["level"]) - 1
 
 
-def test_payments_never_exceed_the_invoice_total(valid):
-    totals = {}
+def test_invoice_is_paid_exactly_when_payments_cover_its_total(valid, manifests):
+    """Checked after every run, as a reader of the files would see the data."""
+    current: dict[str, dict] = {}
     paid: dict[str, Decimal] = defaultdict(Decimal)
     for day in DAYS:
+        stale = {
+            (c["record"]["invoice_id"], c["record"]["updated_at"])
+            for c in manifests[day]["expected_changes"]
+            if c["source"] == "supplier_invoice"
+        }
         for r in valid[day]["supplier_invoice"]:
-            totals[r["invoice_id"]] = number(r["amount"]) + number(r["tax_amount"])
+            if (r["invoice_id"], r["updated_at"]) not in stale:
+                current[r["invoice_id"]] = r
         for r in valid[day]["invoice_payment"]:
             paid[r["invoice_id"]] += r["amount"]
 
-    assert paid
-    assert all(amount <= totals[invoice] for invoice, amount in paid.items())
+        assert "PAID" in {r["status"] for r in current.values()}
+        for invoice_id, r in current.items():
+            total = number(r["amount"]) + number(r["tax_amount"])
+            covered = paid.get(invoice_id, Decimal(0))
+            assert covered <= total, invoice_id
+            assert (r["status"] == "PAID") == (covered >= total), (day, invoice_id)
