@@ -48,7 +48,7 @@ or reports on a run lives in Python tasks.**
 
 | Object | Name (prod target) | Purpose |
 |---|---|---|
-| Catalog | `${catalog}` (bundle variable; default = workspace catalog) | |
+| Catalog | `${catalog}` (bundle variable; default = `procurement`, a dedicated catalog) | holds all project schemas; shared by `dev` and `prod` |
 | Schemas | `bronze`, `silver`, `gold`, `ops` | pipeline publishes to bronze/silver/gold; Python tasks own `ops` |
 | Volume | `ops.landing` | incoming files: `landing/<source>/<source>_<yyyyMMdd_HHmmss>.<ext>` |
 | Volume | `ops.manifests` | generator manifests: `manifests/<run>/expected_rejections.json` |
@@ -57,6 +57,11 @@ Manifests have their own Volume because the file arrival trigger watches `ops.la
 manifest must not start a job run.
 
 Checkpoints and schema locations are managed by the pipeline — no checkpoint Volume needed.
+
+The `setup` job creates the catalog, the schemas, both Volumes and the `run_log` and `ingestion_log`
+tables, each only if missing, so running it again changes nothing. It does not migrate an existing
+table. `CREATE CATALOG` from the serverless job worked on Free Edition (checked 2026-11-27). If a
+workspace refuses it, the catalog is created once in Catalog Explorer and the job is run again.
 
 **Environments.** Free Edition = one workspace, so `dev` and `prod` are **bundle targets** that differ by
 schema prefix (`dev_bronze`, … vs `bronze`, …) and by pipeline/job names (the bundle's development
@@ -137,6 +142,10 @@ line is quarantined as a whole.
 | `run_log` | job run × task | `job_run_id, task, started_at, finished_at, status, error_message` |
 | `ingestion_log` | file | `job_run_id, source, file, rows_bronze, rows_silver_clean, rows_quarantined, rows_deduped, status (LOADED / PARTIAL / REJECTED)` |
 | `expectation_metrics` | run × table × rule | taken from the pipeline **event log** (`event_log()` TVF): passed / failed counts per expectation |
+
+Column types of `run_log` and `ingestion_log`: `job_run_id` and the `rows_*` counts are `BIGINT`,
+`started_at` and `finished_at` are `TIMESTAMP`, all other columns are `STRING`. Both are created by
+the `setup` job; `expectation_metrics` is added in stage 8.
 
 **Reconciliation rule:** for every file processed in this run,
 `rows_bronze = rows_silver_clean + rows_quarantined`. Mismatch → task fails → `notify_on_failure` runs.

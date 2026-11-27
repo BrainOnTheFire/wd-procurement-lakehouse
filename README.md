@@ -67,13 +67,25 @@ databricks bundle deploy -t dev
 ```
 
 `dev` is the default target and uses the schema prefix `dev_`; `prod` uses no prefix.
-The catalog defaults to `workspace`; to use another one, pass `--var="catalog=<name>"`.
+The catalog defaults to `procurement`; to use another one, pass `--var="catalog=<name>"` to both
+`deploy` and `run`.
 A deploy builds the project wheel with `uv build` and creates the jobs in
 [resources/jobs.yml](resources/jobs.yml).
 
-The `generate_data` job writes data to the `ops.landing` Volume and manifests to the `ops.manifests`
-Volume (with the schema prefix, e.g. `dev_ops`). **These Volumes are created by the setup job, which
-is not built yet** (stage 2), so the job cannot run successfully before then. Afterwards:
+Run the `setup` job first. It creates whatever is missing of the catalog, the `bronze`, `silver`,
+`gold` and `ops` schemas (with the schema prefix, e.g. `dev_ops`), the `ops.landing` and
+`ops.manifests` Volumes, and the `ops.run_log` and `ops.ingestion_log` tables. Running it again
+changes nothing. It does not alter an existing table whose columns differ from the code.
+
+```bash
+databricks bundle run setup -t dev
+```
+
+If the workspace does not allow creating a catalog from a job, the run fails with a message saying
+so: create the catalog once in Catalog Explorer (default storage) and run `setup` again.
+
+The `generate_data` job then writes data to the `ops.landing` Volume and manifests to the
+`ops.manifests` Volume:
 
 ```bash
 databricks bundle run generate_data -t dev

@@ -1,0 +1,153 @@
+"""Setup DDL, checked against a fake `sql` function. Unity Catalog itself is only checked on dev."""
+
+import re
+
+import pytest
+
+from procurement.ops.setup import run_setup, setup_statements
+
+
+class FakeSql:
+    """Records statements; answers SHOW CATALOGS with the given catalog names."""
+
+    def __init__(self, catalogs=("system", "workspace"), create_catalog_error=None):
+        self.catalogs = list(catalogs)
+        self.create_catalog_error = create_catalog_error
+        self.statements: list[str] = []
+
+    def __call__(self, statement: str):
+        self.statements.append(statement)
+        if statement.startswith("CREATE CATALOG") and self.create_catalog_error:
+            raise self.create_catalog_error
+        rows = [(name,) for name in self.catalogs] if statement == "SHOW CATALOGS" else []
+        return FakeResult(rows)
+
+    @property
+    def created(self) -> list[str]:
+        return [s for s in self.statements if s.startswith("CREATE")]
+
+
+class FakeResult:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def collect(self):
+        return self.rows
+
+
+def object_names(statements: list[str]) -> list[tuple[str, str]]:
+    """(kind, name without backticks) of every CREATE statement."""
+    matches = [
+        re.match(r"CREATE (CATALOG|SCHEMA|VOLUME|TABLE) IF NOT EXISTS (\S+)", s) for s in statements
+    ]
+    return [(m.group(1), m.group(2).replace("`", "")) for m in matches]
+
+
+def table_columns(statements: list[str], table: str) -> list[tuple[str, str]]:
+    (statement,) = [s for s in statements if s.startswith("CREATE TABLE") and f"`{table}`" in s]
+    body = statement[statement.index("(") + 1 : statement.rindex(")")]
+    return [tuple(column.split()) for column in body.split(",")]
+
+
+@pytest.mark.parametrize("prefix", ["dev_", ""])
+def test_objects_are_created_in_dependency_order(prefix):
+    ops = f"procurement.{prefix}ops"
+
+    assert object_names(setup_statements("procurement", prefix)) == [
+        ("SCHEMA", f"procurement.{prefix}bronze"),
+        ("SCHEMA", f"procurement.{prefix}silver"),
+        ("SCHEMA", f"procurement.{prefix}gold"),
+        ("SCHEMA", ops),
+        ("VOLUME", f"{ops}.landing"),
+        ("VOLUME", f"{ops}.manifests"),
+        ("TABLE", f"{ops}.run_log"),
+        ("TABLE", f"{ops}.ingestion_log"),
+    ]
+
+
+def test_run_log_columns():
+    assert table_columns(setup_statements("procurement", "dev_"), "run_log") == [
+        ("job_run_id", "BIGINT"),
+        ("task", "STRING"),
+        ("started_at", "TIMESTAMP"),
+        ("finished_at", "TIMESTAMP"),
+        ("status", "STRING"),
+        ("error_message", "STRING"),
+    ]
+
+
+def test_ingestion_log_columns():
+    assert table_columns(setup_statements("procurement", "dev_"), "ingestion_log") == [
+        ("job_run_id", "BIGINT"),
+        ("source", "STRING"),
+        ("file", "STRING"),
+        ("rows_bronze", "BIGINT"),
+        ("rows_silver_clean", "BIGINT"),
+        ("rows_quarantined", "BIGINT"),
+        ("rows_deduped", "BIGINT"),
+        ("status", "STRING"),
+    ]
+
+
+def test_missing_catalog_is_created_first():
+    sql = FakeSql()
+
+    run_setup(sql, "procurement", "dev_")
+
+    assert sql.created[0] == "CREATE CATALOG IF NOT EXISTS `procurement`"
+    assert sql.created[1:] == setup_statements("procurement", "dev_")
+
+
+@pytest.mark.parametrize("listed_as", ["procurement", "Procurement"])
+def test_existing_catalog_is_not_created(listed_as):
+    sql = FakeSql(catalogs=["workspace", listed_as])
+
+    run_setup(sql, "procurement", "dev_")
+
+    assert sql.created == setup_statements("procurement", "dev_")
+
+
+def test_every_statement_is_safe_to_repeat():
+    """Re-running must be a no-op: only CREATE ... IF NOT EXISTS, besides reading the catalogs."""
+    sql = FakeSql()
+
+    run_setup(sql, "procurement", "dev_")
+
+    first, *rest = sql.statements
+    assert first == "SHOW CATALOGS"
+    for statement in rest:
+        assert re.match(r"CREATE (CATALOG|SCHEMA|VOLUME|TABLE) IF NOT EXISTS ", statement)
+        assert not re.search(r"\b(DROP|REPLACE|ALTER|INSERT|DELETE)\b", statement)
+
+
+def test_failed_catalog_creation_explains_the_manual_step():
+    cause = Exception("Metastore storage root URL does not exist")
+    sql = FakeSql(create_catalog_error=cause)
+
+    with pytest.raises(RuntimeError, match="Catalog Explorer") as error:
+        run_setup(sql, "procurement", "dev_")
+
+    assert error.value.__cause__ is cause
+    assert "storage root" in str(error.value)
+    assert len(sql.created) == 1  # nothing else was attempted
+
+
+@pytest.mark.parametrize(
+    ("catalog", "prefix"),
+    [
+        ("", "dev_"),
+        ("pro-curement", "dev_"),
+        ("a.b", "dev_"),
+        ("procurement`; DROP CATALOG x", "dev_"),
+        ("procurement", "dev."),
+        ("procurement", "Dev_"),
+        ("procurement", "dev_ "),
+    ],
+)
+def test_invalid_names_are_rejected_before_any_sql(catalog, prefix):
+    sql = FakeSql()
+
+    with pytest.raises(ValueError):
+        run_setup(sql, catalog, prefix)
+
+    assert sql.statements == []
