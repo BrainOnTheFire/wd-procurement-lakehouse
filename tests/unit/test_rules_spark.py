@@ -16,6 +16,7 @@ from procurement.pipeline.columns import (
     fk_flag_expression,
     quarantine_expressions,
     reference_alias,
+    reference_lookup,
     validation_expressions,
 )
 from procurement.rules import (
@@ -54,12 +55,22 @@ def spark():
     session.stop()
 
 
-def literal(value: str | None) -> str:
+def literal(value: str | tuple | None, data_type=None) -> str:
+    """A bronze value in SQL. A tuple gives the fields of a STRUCT, in schema order."""
+    if isinstance(value, tuple):
+        fields = ", ".join(
+            f"'{field.name}', {literal(item)}"
+            for field, item in zip(data_type.fields, value, strict=True)
+        )
+        return f"named_struct({fields})"
     return "CAST(NULL AS STRING)" if value is None else f"'{value}'"
 
 
 def split(spark, source: SourceConfig, rows: dict, referenced: dict | None = None):
     """Run the quality split. `rows` maps a row id to its values in bronze column order.
+
+    `referenced` gives the known keys of each foreign key to another source. A reference of
+    the source to itself is looked up in `rows`, as the pipeline does in bronze.
 
     Returns (ids in clean, {id: quarantine row}, the validation DataFrame).
     """
@@ -68,7 +79,10 @@ def split(spark, source: SourceConfig, rows: dict, referenced: dict | None = Non
         "("
         + ", ".join(
             [
-                *map(literal, row),
+                *(
+                    literal(value, field.type)
+                    for value, field in zip(row, source.fields, strict=True)
+                ),
                 literal(row_id),  # _source_file doubles as the row id
                 "current_timestamp()",
                 "current_timestamp()",
@@ -83,13 +97,18 @@ def split(spark, source: SourceConfig, rows: dict, referenced: dict | None = Non
     )
     bronze = spark.sql(f"SELECT * FROM VALUES {values} AS bronze({columns})")
     view = bronze.selectExpr(*validation_expressions(source))
-    for column, keys in (referenced or {}).items():
+    for column, target in source.foreign_keys.items():
         alias = reference_alias(column)
+        if target == source.name:
+            _, key_expression = reference_lookup(source, column, CONFIG, "unused")
+            keys = bronze.selectExpr(key_expression).distinct()
+        else:
+            known = ", ".join(f"({literal(key)})" for key in referenced[column])
+            keys = spark.sql(f"SELECT * FROM VALUES {known} AS ref({alias})")
+        keys.createOrReplaceTempView("known_keys")
         view.createOrReplaceTempView("rows_to_check")
-        known = ", ".join(f"({literal(key)})" for key in keys)
         view = spark.sql(
-            f"SELECT * FROM rows_to_check LEFT JOIN VALUES {known} AS ref({alias}) "
-            f"ON `{column}` = {alias}"
+            f"SELECT * FROM rows_to_check LEFT JOIN known_keys ON `{column}` = {alias}"
         )
         view = view.selectExpr(
             "*", f"{fk_flag_expression(column)} AS {fk_flag_column(column)}"
@@ -182,6 +201,112 @@ def test_optional_columns_and_cross_column_rule(spark):
     }
     types = dict(view.dtypes)
     assert (types["due_days"], types["discount_pct"]) == ("int", "decimal(5,2)")
+
+
+TIME = "2026-01-01T10:00:00Z"
+
+
+def test_location_split_flattens_the_address(spark):
+    # location_id, location_name, country_code, city, region, address, is_active, updated_at
+    def location(region="EMEA", address=("Rua Exemplo 10", "1000-001"), updated_at=TIME):
+        return ("LOC-0001", "Lisbon Hub", "PT", "Lisbon", region, address, "true", updated_at)
+
+    rows = {
+        "good": location(),
+        "bad_region": location(region="MARS"),
+        "no_postal_code": location(address=("Rua Exemplo 10", None)),
+        "bad_time": location(updated_at="2026-13-45T00:00:00Z"),
+    }
+
+    clean, quarantined, view = split(spark, CONFIG["location"], rows)
+
+    assert clean == {"good"}
+    assert reasons(quarantined) == {
+        "bad_region": ("BAD_ENUM", "BAD_ENUM (region IN ('NA','EMEA','APAC','LATAM'))"),
+        "no_postal_code": ("NULL_REQUIRED", "NULL_REQUIRED:postal_code"),
+        "bad_time": ("BAD_TYPE", "BAD_TYPE:updated_at"),
+    }
+    types = dict(view.dtypes)
+    assert (types["is_active"], types["updated_at"]) == ("boolean", "timestamp")
+    assert quarantined["no_postal_code"]["address_line1"] == "Rua Exemplo 10"
+
+
+def test_a_category_parent_must_be_a_key_that_bronze_has_received(spark):
+    # category_id, category_name, parent_category_id, level, is_active, updated_at
+    def category(category_id, parent, level="2"):
+        return (category_id, "Name", parent, level, "true", TIME)
+
+    rows = {
+        # The child comes before its parent: the whole batch counts.
+        "child": category("CAT-002", "CAT-001"),
+        "root": category("CAT-001", None, level="1"),
+        "blank_parent": category("CAT-003", "  ", level="1"),
+        "orphan": category("CAT-004", "CAT-999"),
+        # A documented limit: the parent key counts although its own row is quarantined.
+        "bad_parent": category("CAT-005", None, level="9"),
+        "child_of_bad_parent": category("CAT-006", "CAT-005"),
+    }
+
+    clean, quarantined, _ = split(spark, CONFIG["spend_category"], rows)
+
+    assert clean == {"child", "root", "blank_parent", "child_of_bad_parent"}
+    assert reasons(quarantined) == {
+        "orphan": ("UNKNOWN_FK", "UNKNOWN_FK:parent_category_id"),
+        "bad_parent": ("OUT_OF_RANGE", "OUT_OF_RANGE (level BETWEEN 1 AND 3)"),
+    }
+
+
+def test_cost_center_split_checks_its_parent_and_location(spark):
+    # cost_center_id, cost_center_name, parent_cost_center_id, owner, location_id, is_active,
+    # updated_at
+    def cost_center(cost_center_id, parent=None, location="LOC-0001", email="a@corp.example"):
+        return (cost_center_id, "Name", parent, ("Owner", email), location, "true", TIME)
+
+    rows = {
+        "root": cost_center("CC-100"),
+        "child": cost_center("CC-101", parent="CC-100"),
+        "unknown_parent": cost_center("CC-102", parent="CC-999"),
+        "unknown_location": cost_center("CC-103", location="LOC-9999"),
+        "no_email": cost_center("CC-104", email=None),
+    }
+
+    clean, quarantined, _ = split(spark, CONFIG["cost_center"], rows, {"location_id": ["LOC-0001"]})
+
+    assert clean == {"root", "child"}
+    assert reasons(quarantined) == {
+        "unknown_parent": ("UNKNOWN_FK", "UNKNOWN_FK:parent_cost_center_id"),
+        "unknown_location": ("UNKNOWN_FK", "UNKNOWN_FK:location_id"),
+        "no_email": ("NULL_REQUIRED", "NULL_REQUIRED:owner_email"),
+    }
+
+
+def test_supplier_split_checks_status_and_three_references(spark):
+    def supplier(status="ACTIVE", category="CAT-001", terms="NET30", currency="EUR"):
+        address = ("SUP-00001", "Name", "XX-0000001", "DE", "City", "Street 1")
+        return (*address, category, terms, currency, status, "ap@name.example", TIME)
+
+    rows = {
+        "good": supplier(),
+        "bad_status": supplier(status="ACTIV"),
+        "unknown_all": supplier(category="CAT-999", terms="NET99", currency="XXX"),
+    }
+    known = {
+        "spend_category_id": ["CAT-001"],
+        "payment_terms_code": ["NET30"],
+        "default_currency_code": ["EUR"],
+    }
+
+    clean, quarantined, _ = split(spark, CONFIG["supplier"], rows, known)
+
+    assert clean == {"good"}
+    assert reasons(quarantined) == {
+        "bad_status": ("BAD_ENUM", "BAD_ENUM (status IN ('ACTIVE','ON_HOLD','INACTIVE'))"),
+        "unknown_all": (
+            "UNKNOWN_FK",
+            "UNKNOWN_FK:spend_category_id; UNKNOWN_FK:payment_terms_code; "
+            "UNKNOWN_FK:default_currency_code",
+        ),
+    }
 
 
 def test_a_column_missing_from_the_file_fails_every_row(spark):

@@ -1,7 +1,7 @@
 """SQL expressions and table names of the silver layer. Pure Python, so it can be unit-tested."""
 
 from procurement.config import FILE_TIME_COLUMN, SourceConfig
-from procurement.pipeline.options import RESCUED_DATA_COLUMN
+from procurement.pipeline.options import RESCUED_DATA_COLUMN, bronze_table_name
 from procurement.rules import RAW_COLUMN, fk_flag_column
 
 # Added by bronze and carried through the validation view into clean and quarantine.
@@ -55,6 +55,27 @@ def quarantine_expressions(reason_code: str, reason_detail: str) -> list[str]:
 def reference_alias(column: str) -> str:
     """Name of the referenced key while it is joined to the foreign key `column`."""
     return f"_ref_{column}"
+
+
+def reference_lookup(
+    source: SourceConfig, column: str, all_sources: dict, silver_schema: str
+) -> tuple[str, str]:
+    """Where the known values of the foreign key `column` are: (table, `selectExpr` of the key).
+
+    Normally the referenced silver table. A reference of a source to itself cannot use it,
+    because the table would depend on itself. It uses the source's own bronze table instead:
+    every key ever received, including the ones that arrive in the same file.
+    """
+    target = source.foreign_keys[column]
+    referenced = all_sources[target]
+    key = referenced.keys[0]
+    if target == source.name:
+        # Bronze keeps the names of the files, so a renamed key has another name there.
+        path = next(c.path for c in source.columns if c.name == key)
+        table, value = bronze_table_name(source), _quoted_path(path)
+    else:
+        table, value = silver_table_name(silver_schema, referenced), f"`{key}`"
+    return table, f"{value} AS `{reference_alias(column)}`"
 
 
 def fk_flag_expression(column: str) -> str:

@@ -6,6 +6,7 @@ These tests cover what the code asks for, not what Lakeflow does with it.
 import runpy
 import sys
 import types
+from graphlib import TopologicalSorter
 from pathlib import Path
 
 import pyspark
@@ -19,7 +20,13 @@ ROOT = Path(__file__).parents[3]
 SOURCES_PATH = ROOT / "conf" / "sources.yml"
 CONFIG = load_sources(SOURCES_PATH)
 SILVER = "test.silver"
-ENABLED = ("currency", "payment_terms", "exchange_rate")
+SCD1 = ("currency", "payment_terms", "exchange_rate")
+SCD2 = ("location", "spend_category", "supplier", "cost_center")
+ENABLED = SCD1 + SCD2
+SELF_REFERENCES = {
+    "spend_category": ("parent_category_id", "category_id"),
+    "cost_center": ("parent_cost_center_id", "cost_center_id"),
+}
 
 
 class FakeFrame:
@@ -140,18 +147,23 @@ def test_the_view_reads_its_bronze_table(pipeline, name):
     ]
 
 
-def test_foreign_keys_are_joined_to_the_distinct_keys_of_the_silver_table(pipeline, monkeypatch):
-    referenced = []
+@pytest.fixture
+def referenced(monkeypatch):
+    """The batch reads that happen while a test runs: the lookups of referenced keys."""
+    frames = []
     original = FakeReader.table
 
     def table(reader, name):
         frame = original(reader, name)
         if reader.kind == "read":
-            referenced.append(frame)
+            frames.append(frame)
         return frame
 
     monkeypatch.setattr(FakeReader, "table", table)
+    return frames
 
+
+def test_foreign_keys_are_joined_to_the_distinct_keys_of_the_silver_table(pipeline, referenced):
     calls = pipeline.views["validation_exchange_rate"]().calls
 
     (keys,) = referenced
@@ -170,6 +182,33 @@ def test_foreign_keys_are_joined_to_the_distinct_keys_of_the_silver_table(pipeli
     assert drop == ("drop", "_ref_currency_code")
 
 
+@pytest.mark.parametrize("name", SELF_REFERENCES)
+def test_a_self_reference_reads_the_keys_of_its_bronze_table(pipeline, referenced, name):
+    column, key = SELF_REFERENCES[name]
+
+    pipeline.views[f"validation_{name}"]()
+
+    assert referenced[0].calls == [
+        ("read", f"bronze_{name}"),
+        ("selectExpr", f"`{key}` AS `_ref_{column}`"),
+        ("distinct",),
+    ]
+
+
+def test_silver_tables_do_not_depend_on_each_other_in_a_cycle(pipeline, referenced):
+    reads = {}
+    for name in ENABLED:
+        referenced.clear()
+        pipeline.views[f"validation_{name}"]()
+        tables = [frame.calls[0][1] for frame in referenced]
+        reads[name] = {t.removeprefix(f"{SILVER}.") for t in tables if t.startswith(f"{SILVER}.")}
+
+    assert reads["supplier"] == {"spend_category", "payment_terms", "currency"}
+    assert reads["cost_center"] == {"location"}
+    # static_order raises CycleError, also for a table that reads itself.
+    assert set(TopologicalSorter(reads).static_order()) == set(ENABLED)
+
+
 @pytest.mark.parametrize("name", ENABLED)
 def test_clean_and_quarantine_split_the_view(pipeline, name):
     checks = build_checks(CONFIG[name])
@@ -185,7 +224,20 @@ def test_clean_and_quarantine_split_the_view(pipeline, name):
     assert quarantine not in pipeline.expectations
 
 
-@pytest.mark.parametrize("name", ENABLED)
+@pytest.mark.parametrize("name", SCD2)
+def test_dimensions_keep_history_of_the_tracked_columns(pipeline, name):
+    assert pipeline.flows[f"{SILVER}.{name}"] == {
+        "target": f"{SILVER}.{name}",
+        "source": f"{SILVER}.silver_{name}_clean",
+        "keys": list(CONFIG[name].keys),
+        "sequence_by": "updated_at",
+        "stored_as_scd_type": 2,
+        "track_history_column_list": list(CONFIG[name].track_history_columns),
+        "except_column_list": columns_not_in_target(CONFIG[name]),
+    }
+
+
+@pytest.mark.parametrize("name", SCD1)
 def test_silver_is_loaded_by_auto_cdc_from_clean(pipeline, name):
     assert pipeline.flows[f"{SILVER}.{name}"] == {
         "target": f"{SILVER}.{name}",

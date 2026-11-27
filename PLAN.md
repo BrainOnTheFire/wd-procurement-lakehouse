@@ -127,7 +127,7 @@ manifest to test against.
 | 2 UC setup | ✅ done; `setup` ran twice on `dev` (catalog created by the first run, nothing changed by the second) |
 | 3 Pipeline: bronze | ✅ done; on `dev` the first update wrote 5705 rows (day0) into 10 bronze tables, the second wrote 0; CSV columns are matched by header name |
 | 4 Pipeline: quality + reference | ✅ done; on `dev` after delta 1, `exchange_rate` split 16 rows into 13 clean and 3 quarantined with the manifest's reason codes, its duplicate appears once, and [all checks](tests/integration/stage4_quality_checks.sql) are OK |
-| 5 Pipeline: SCD-2 dimensions | ⬜ |
+| 5 Pipeline: SCD-2 dimensions | ✅ done; on `dev` after delta 2, `supplier` has 36 versions of 32 keys, with 6 rows quarantined as the manifests expect; tracked and stale records added a version, email-only changes did not, and [all checks](tests/integration/stage5_scd2_checks.sql) are OK |
 | 6 Pipeline: facts | ⬜ |
 | 7 Pipeline: gold | ⬜ |
 | 8 Job & ops | ⬜ |

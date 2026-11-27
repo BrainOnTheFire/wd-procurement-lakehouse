@@ -97,10 +97,12 @@ databricks bundle run generate_data -t dev --params run=delta,day=1
 A deploy also creates `procurement_pipeline` ([resources/pipeline.yml](resources/pipeline.yml)),
 a serverless, triggered Lakeflow Declarative Pipeline. Its bronze layer is one streaming table per
 source in [conf/sources.yml](conf/sources.yml), loaded by Auto Loader from `ops.landing/<source>/`.
-Silver so far covers `currency`, `payment_terms` and `exchange_rate`: rows that pass the checks go
+Silver so far covers the reference tables (`currency`, `payment_terms`, `exchange_rate`) and the
+dimensions (`location`, `spend_category`, `supplier`, `cost_center`): rows that pass the checks go
 to `silver_<source>_clean` and from there, deduplicated by `AUTO CDC`, to the silver table; the
 others go to `quarantine_<source>` with the reason
-([how it works](docs/architecture.md#5-layers-inside-the-pipeline)). Run the pipeline after
+([how it works](docs/architecture.md#5-layers-inside-the-pipeline)). The dimensions keep their
+history (SCD Type 2: `__START_AT`, `__END_AT`). Run the pipeline after
 `generate_data`, because every source folder must exist:
 
 ```bash
