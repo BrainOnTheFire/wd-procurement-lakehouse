@@ -10,7 +10,10 @@ readme = "README.md"
 requires-python = ">=3.11"
 # Runtime dependencies are installed on Databricks serverless.
 # Never add pyspark here: serverless provides Spark, and installing it breaks the session.
-dependencies = ["pyyaml>=6"]
+dependencies = [
+    "pyarrow>=14",
+    "pyyaml>=6",
+]
 
 # Local development and CI only; not part of the wheel metadata.
 [dependency-groups]
@@ -26,6 +29,7 @@ packages = ["src/procurement"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers"]
+markers = ["spark: needs a local Spark session (requires Java 17+)"]
 
 [tool.ruff]
 line-length = 100
