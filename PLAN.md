@@ -11,20 +11,21 @@ domain. It must be runnable end-to-end in a few minutes and explainable in an in
 **What it demonstrates**
 1. File-based ingestion: drop a file into a Volume → **file arrival trigger** → job runs.
 2. Four formats: CSV, JSON (incl. nested), XML, Parquet — via **Auto Loader**.
-3. **Medallion** layers: bronze (raw) → silver (validated, versioned) → gold (marts).
-4. **SCD Type 2** for dimensions (hash-based) and point-in-time joins in gold.
-5. **Data quality**: file- and row-level checks, quarantine with reason codes, reconciliation.
-6. **Metadata-driven** design: one `sources.yml` drives every source.
+3. **Hybrid orchestration**: a **Job** (trigger, task conditions, notifications) runs a
+   **Lakeflow Declarative Pipeline** (bronze → silver → gold, drawn as a graph by Databricks).
+4. **SCD Type 2** for dimensions (`AUTO CDC`) and point-in-time joins in gold; optional hand-written SCD-2 for comparison.
+5. **Data quality**: expectations, quarantine tables with reason codes, per-file reconciliation.
+6. **Metadata-driven** design: one `sources.yml` generates all pipeline tables.
 7. **Engineering**: tests (pytest), lint, **Databricks Asset Bundles**, **GitHub Actions** CI/CD.
 
-**Non-goals**: real-time streaming, ML, dashboards beyond a simple SQL view, real source APIs.
+**Non-goals**: continuous streaming, ML, dashboards beyond simple SQL, real source APIs.
 
 ## 2. Ground rules
 
 - **Synthetic data only.** No names, schemas, data or connection strings from any real project.
 - **Code is written by the developer with Claude Code**; reviews and hints welcome, full solutions on request.
 - **Small steps.** Each stage ends with something runnable and a green CI.
-- **Check Free Edition compatibility** before adopting a feature (see architecture.md §7).
+- **Check Free Edition compatibility** before adopting a feature (architecture.md §8).
 - Technical terms stay in English in code, comments and docs.
 
 ## 3. Tech stack
@@ -32,13 +33,13 @@ domain. It must be runnable end-to-end in a few minutes and explainable in an in
 | Area | Choice |
 |---|---|
 | Platform | Databricks Free Edition (serverless, Unity Catalog) |
-| Language | Python 3.11+, PySpark; SQL for gold views where natural |
-| Ingestion | Auto Loader (`cloudFiles`), `availableNow` trigger |
-| Storage | Delta tables, UC Volumes |
-| Orchestration | Databricks Jobs (file arrival trigger), defined in the bundle |
+| Language | Python 3.11+, PySpark; SQL where natural |
+| Data movement | **Lakeflow Declarative Pipeline** (triggered, serverless): streaming tables, `AUTO CDC`, expectations, materialized views |
+| Ingestion | Auto Loader (`cloudFiles`) inside the pipeline |
+| Orchestration | **Databricks Job**: file arrival trigger → pipeline task → Python tasks |
 | Deployment | Databricks Asset Bundles (`databricks.yml`), targets `dev` / `prod` |
 | CI/CD | GitHub Actions |
-| Tests | pytest + local PySpark (unit), bundle-deployed job run (integration) |
+| Tests | pytest + local PySpark (unit: config, rules, generator, reconcile logic); deployed run on `dev` (integration) |
 | Lint / format | ruff |
 
 ## 4. Repository structure (target)
@@ -46,30 +47,34 @@ domain. It must be runnable end-to-end in a few minutes and explainable in an in
 ```
 wd-procurement-lakehouse/
 ├── PLAN.md
-├── README.md                     # pitch, diagram, how to run the demo
+├── README.md                     # pitch, diagrams, how to run the demo
 ├── databricks.yml                # bundle: variables, targets dev/prod
 ├── resources/
-│   ├── jobs.yml                  # procurement_ingest (file trigger), generate_data, setup
+│   ├── pipeline.yml              # procurement_pipeline (serverless, triggered)
+│   └── jobs.yml                  # procurement_ingest (file trigger), generate_data, setup
 ├── conf/
 │   └── sources.yml               # metadata for all 10 sources
 ├── src/procurement/
-│   ├── config.py                 # load + validate sources.yml
-│   ├── bronze.py                 # Auto Loader readers per format
-│   ├── checks.py                 # file/row checks → (valid_df, rejected_df)
-│   ├── scd2.py                   # generic SCD-2 merge
-│   ├── merge.py                  # SCD-1 merge / append+dedupe
-│   ├── gold.py                   # marts
-│   ├── ops_log.py                # run_log / ingestion_log / quarantine writers
-│   └── generator/                # synthetic data: day0 + delta, bad rows, manifest
-├── jobs/                         # thin entry points (task = one function call)
-├── sql/setup/                    # schemas, volumes, ops tables
+│   ├── config.py                 # load + validate sources.yml (pure Python, unit-tested)
+│   ├── rules.py                  # rules → expectation dicts, inverted quarantine predicates, reason_code expr
+│   ├── pipeline/                 # pipeline source code (generated from config)
+│   │   ├── bronze.py
+│   │   ├── silver.py
+│   │   └── gold.py
+│   ├── ops/
+│   │   ├── reconcile.py          # per-file reconciliation, ingestion_log, run_log
+│   │   └── event_log.py          # expectation metrics from the pipeline event log
+│   ├── generator/                # synthetic data: day0 + delta, bad rows, manifest
+│   └── scd2_manual.py            # optional bonus (stage 10)
+├── jobs/                         # thin entry points for Python tasks
+├── sql/setup/                    # schemas, Volume, ops tables
 ├── tests/
-│   ├── unit/                     # checks, scd2, merge, generator (local Spark)
-│   └── integration/              # end-to-end assertions against the dev target
+│   ├── unit/
+│   └── integration/
 ├── docs/
 │   ├── architecture.md
 │   ├── data_model.md
-│   └── runbook.md                # re-run, reset a source, troubleshooting (later)
+│   └── runbook.md                # full refresh, re-run, troubleshooting (later)
 └── .github/workflows/
     ├── ci.yml                    # PR: lint, unit tests, bundle validate
     └── cd.yml                    # main: deploy prod, smoke run
@@ -81,55 +86,49 @@ Each stage = one PR (or a few small ones). **DoD** = definition of done.
 
 | # | Stage | Content | DoD |
 |---|---|---|---|
-| 0 | Skeleton & tooling | `pyproject.toml`, ruff, pytest, empty package, `databricks.yml` with `dev`/`prod` targets, `ci.yml` (lint + tests + `bundle validate`) | PR shows green CI; `databricks bundle deploy -t dev` works from laptop |
-| 1 | Generator | day0 + delta for all 10 sources, `small`/`full` scale, fixed seed, bad-row injection, `expected_rejections.json`; runnable locally and as a job writing to the Volume | same seed → identical files; unit tests on counts, formats, injected defects |
-| 2 | UC setup | setup job: schemas, `landing`/`checkpoints` Volumes, `ops` tables | deploy + run setup on `dev` creates all objects; re-run is a no-op |
-| 3 | Bronze | `sources.yml` + config loader; Auto Loader for CSV/JSON/XML/Parquet; metadata columns; file-level checks; `ingestion_log` | drop day0 → 10 bronze tables; log row per file; re-run loads nothing new |
-| 4 | Checks + reference data | `checks.py` (all check types from data_model §5), quarantine writer; silver for currency, payment_terms, exchange_rate | unit tests per check type; injected defects for these sources land in quarantine |
-| 5 | SCD-2 dimensions | generic `scd2.py`; location, spend_category, supplier, cost_center | unit tests: new key / changed / unchanged / re-applied batch; delta run creates expected versions |
-| 6 | Facts | PO JSON explode → header + lines; invoice XML; payments Parquet; merge with `updated_at` guard; FK checks against current dims | delta run: status updates applied, out-of-order update ignored, quarantine = manifest |
-| 7 | Gold + reconciliation | 3 marts incl. point-in-time join; reconciliation check fails the run on mismatch | integration test: known supplier term change reflected correctly in `fct_spend` |
-| 8 | Orchestration & demo | `procurement_ingest` job: file arrival trigger, task DAG (≤ 4 parallel), `max_concurrent_runs: 1`; `run_log` | generate delta → job starts by itself → all layers updated; demo script in README |
-| 9 | CD & polish | `cd.yml`: deploy `prod` on merge to `main` + smoke run; README with diagram; `runbook.md` | merge to main deploys and passes smoke run; README explains the project in < 2 min |
+| 0 | Skeleton & tooling | `pyproject.toml`, ruff, pytest, empty package, `databricks.yml` with `dev`/`prod`, `ci.yml` (lint + tests + `bundle validate`) | green CI on a PR; `databricks bundle deploy -t dev` works from laptop |
+| 1 | Generator | day0 + delta for all 10 sources, `small`/`full` scale, fixed seed, bad-row injection, `expected_rejections.json`; runnable locally and as job `generate_data` writing to the Volume | same seed → identical files; unit tests on counts, formats, injected defects |
+| 2 | UC setup | job `setup`: schemas, `landing` Volume, `ops` tables | deploy + run on `dev` creates all objects; re-run is a no-op |
+| 3 | Pipeline: bronze | `sources.yml` + config loader; pipeline generating bronze streaming tables for CSV/JSON/XML/Parquet with metadata columns | drop day0 → 10 bronze tables visible in the pipeline graph; second update with no new files loads 0 rows |
+| 4 | Pipeline: quality + reference | `rules.py`; validation view (FK flags) → `silver_*_clean` (expect_all_or_drop) + `quarantine_*` (inverted rules + reason_code); silver for currency, payment_terms, exchange_rate | unit tests for rule → predicate/reason generation; injected defects for these sources appear in quarantine |
+| 5 | Pipeline: SCD-2 dimensions | `AUTO CDC … SCD TYPE 2` for location, spend_category, supplier, cost_center with `TRACK HISTORY ON` | after day0 + delta: expected number of versions per changed key; untracked column change creates no version |
+| 6 | Pipeline: facts | PO header + exploded lines, invoice XML, payments Parquet; `AUTO CDC … SCD TYPE 1` with `SEQUENCE BY updated_at` | status updates applied; out-of-order update ignored; quarantine contents = generator manifest |
+| 7 | Pipeline: gold | 3 materialized views incl. point-in-time join | integration test: known supplier payment-terms change reflected correctly in `fct_spend` |
+| 8 | Job & ops | job `procurement_ingest`: file arrival trigger → `ingest_pipeline` → `reconcile` (`ALL_DONE`) → `notify_on_failure` (`AT_LEAST_ONE_FAILED`); `max_concurrent_runs: 1`; ops tables + event-log metrics | generate delta → job starts by itself → all layers updated → `ingestion_log` rows reconcile; a broken file makes `reconcile` fail and notify run |
+| 9 | CD & polish | `cd.yml`: deploy `prod` on merge to `main` + smoke run; README with both diagrams + demo script; `runbook.md` | merge to main deploys and passes smoke run; README explains the project in < 2 min |
+| 10 | *Bonus*: manual SCD-2 | `scd2_manual.py` (hash + MERGE) for `supplier`, unit tests, comparison section in README | same input → same versions as AUTO CDC output |
 
 **Order rationale:** generator first, so every later stage has realistic input and an expected-results
 manifest to test against.
 
-## 6. Job DAG (stage 8)
+## 6. Decisions
 
-```
-bronze_ingest (for_each source, concurrency 4)
-   └─► silver_reference ─► silver_dimensions ─► silver_facts ─► gold ─► reconcile
-```
-`silver_dimensions` must precede `silver_facts` (FK checks use current dimensions).
+| # | Decision | Status |
+|---|---|---|
+| D1 | Processing engine | ✅ **Hybrid**: Job orchestrates, one Lakeflow Declarative Pipeline holds bronze/silver/gold; Python tasks for reconcile/ops. Manual SCD-2 = optional stage 10 |
+| D2 | Catalog | ⏳ default: workspace's default catalog, project schemas inside it (alternative: dedicated catalog if Free Edition allows) |
+| D3 | CI auth to Databricks | ⏳ default: PAT in GitHub secrets `DATABRICKS_HOST`, `DATABRICKS_TOKEN` (alternative: service principal / OAuth if available) |
+| D4 | Late-arriving facts (`UNKNOWN_FK`) | ⏳ default: quarantine only (stretch: re-process quarantined rows on next run) |
 
-## 7. Open decisions
-
-| # | Decision | Default (recommended) | Alternative |
-|---|---|---|---|
-| D1 | Processing engine | **Jobs + PySpark** — SCD-2 and checks written explicitly, which is the point of the demo; fits "one active pipeline per type" | Lakeflow Declarative Pipelines (`AUTO CDC … STORED AS SCD TYPE 2`, expectations) — less code, but hides the mechanics. Possible bonus stage: re-implement one dimension with it for comparison |
-| D2 | Catalog | use the workspace's default catalog, project schemas inside it | dedicated catalog, if Free Edition allows creating one |
-| D3 | CI auth to Databricks | PAT in GitHub secrets (`DATABRICKS_HOST`, `DATABRICKS_TOKEN`) | service principal / OAuth, if available on Free Edition |
-| D4 | Late-arriving facts (`UNKNOWN_FK`) | quarantine only | retry quarantined rows on next run (stretch) |
-
-## 8. How to work with Claude Code
+## 7. How to work with Claude Code
 
 1. Start each session from this file + `docs/`; take the next unfinished stage.
-2. Before coding a stage, write/agree its tests (DoD) first.
+2. Before coding a stage, agree its tests (DoD) first.
 3. Keep PRs small; CI must be green before merge.
-4. Update the stage status table below at the end of every session.
+4. Update the status table below at the end of every session.
 
-## 9. Status
+## 8. Status
 
 | Stage | Status |
 |---|---|
 | 0 Skeleton & tooling | ⬜ not started |
 | 1 Generator | ⬜ |
 | 2 UC setup | ⬜ |
-| 3 Bronze | ⬜ |
-| 4 Checks + reference | ⬜ |
-| 5 SCD-2 dimensions | ⬜ |
-| 6 Facts | ⬜ |
-| 7 Gold + reconciliation | ⬜ |
-| 8 Orchestration & demo | ⬜ |
+| 3 Pipeline: bronze | ⬜ |
+| 4 Pipeline: quality + reference | ⬜ |
+| 5 Pipeline: SCD-2 dimensions | ⬜ |
+| 6 Pipeline: facts | ⬜ |
+| 7 Pipeline: gold | ⬜ |
+| 8 Job & ops | ⬜ |
 | 9 CD & polish | ⬜ |
+| 10 Bonus: manual SCD-2 | ⬜ |

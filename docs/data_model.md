@@ -22,11 +22,12 @@ All values are generated; IDs use readable prefixes (`SUP-00042`, `PO-0001234`).
 `small` scale (tests/CI) ≈ 1% of `full`. Each delta contains **2–5 % deliberately bad rows** (section 5).
 
 Common columns:
-- **bronze**: all source columns as declared + `_source_file`, `_file_modification_time`, `_ingested_at`, `_run_id`, `_rescued_data`.
-- **silver SCD-2**: `<entity>_sk BIGINT` (identity), `row_hash STRING`, `valid_from TIMESTAMP`, `valid_to TIMESTAMP` (`9999-12-31` for current), `is_current BOOLEAN`, `_run_id`.
-- **silver merge/append**: `_run_id`, `_loaded_at`.
+- **bronze**: all source columns as declared + `_source_file`, `_file_modification_time`, `_ingested_at`, `_rescued_data`.
+- **silver SCD-2** (AUTO CDC): `__START_AT`, `__END_AT` (null = current) added by the engine; `updated_at` is the sequence column.
+- **silver SCD-1 / append**: `_source_file`, `_ingested_at` kept for provenance.
+- **quarantine_&lt;source&gt;**: source columns + `reason_code`, `reason_detail`, `_source_file`, `_ingested_at`.
 
-Legend: **PK** = business key, **H** = included in SCD-2 `row_hash`, **FK** → referenced table.
+Legend: **PK** = business key, **H** = tracked column (`TRACK HISTORY ON`, a change creates a new SCD-2 version), **FK** → referenced table.
 
 ---
 
@@ -220,7 +221,8 @@ XML element names are PascalCase; silver renames them to snake_case via config.
 | cross-column | row | `RULE_VIOLATION` | `due_date < invoice_date`, `line_amount ≠ qty × price` |
 | referential (FK) | row | `UNKNOWN_FK` | `supplier_id` not in current suppliers |
 
-Rejected rows → `ops.quarantine` (full record as JSON + reason). Valid rows continue.
+Rejected rows → `silver.quarantine_<source>` (record + reason code). Valid rows continue.
+File-level checks are evaluated by the `reconcile` task (see architecture.md §6).
 A PO whose **any** line fails is rejected **as a whole** (header + lines) — keeps header totals consistent.
 
 ### 5.2 Bad rows the generator injects (per delta)
