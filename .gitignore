@@ -1,0 +1,54 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+*.whl
+
+# --- Virtual environments ---
+.venv/
+venv/
+env/
+
+# --- Testing / coverage / linters ---
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.ruff_cache/
+.mypy_cache/
+
+# --- Local Spark / Delta artefacts (from local pytest runs) ---
+spark-warehouse/
+metastore_db/
+derby.log
+*.crc
+
+# --- Databricks ---
+.databricks/
+.bundle/
+
+# --- Jupyter ---
+.ipynb_checkpoints/
+
+# --- Generated synthetic data (re-creatable from generator + seed) ---
+data/generated/
+data/out/
+
+# --- Secrets & local config ---
+.env
+.env.*
+!.env.example
+*.pem
+.databrickscfg
+
+# --- IDE / OS ---
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
