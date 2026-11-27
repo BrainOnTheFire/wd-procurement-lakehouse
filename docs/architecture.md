@@ -36,7 +36,7 @@ Plus Unity Catalog **Lineage** on every table, for free.
 
 | Component | Owns | Does not own |
 |---|---|---|
-| **Data generator** (job `generate_data`) | writes day0 / delta files + `expected_rejections.json` into the Volume | anything downstream |
+| **Data generator** (job `generate_data`) | writes day0 / delta files into `ops.landing` and `expected_rejections.json` into `ops.manifests`; plain Python (stdlib + pyarrow), no Spark | anything downstream |
 | **Pipeline** | bronze → silver → gold, incremental state (checkpoints), data-quality expectations, quarantine tables, SCD-1/SCD-2 | run bookkeeping, cross-run reports |
 | **Job** | trigger, task order, conditions, retries, `max_concurrent_runs: 1`, notifications | data transformations |
 | **`reconcile` task** (Python) | per-file reconciliation, `ops.ingestion_log`, `ops.run_log`, reading expectation metrics from the pipeline **event log**; fails the job on mismatch | modifying business tables |
@@ -51,11 +51,16 @@ or reports on a run lives in Python tasks.**
 | Catalog | `${catalog}` (bundle variable; default = workspace catalog) | |
 | Schemas | `bronze`, `silver`, `gold`, `ops` | pipeline publishes to bronze/silver/gold; Python tasks own `ops` |
 | Volume | `ops.landing` | incoming files: `landing/<source>/<source>_<yyyyMMdd_HHmmss>.<ext>` |
+| Volume | `ops.manifests` | generator manifests: `manifests/<run>/expected_rejections.json` |
+
+Manifests have their own Volume because the file arrival trigger watches `ops.landing`: writing a
+manifest must not start a job run.
 
 Checkpoints and schema locations are managed by the pipeline — no checkpoint Volume needed.
 
 **Environments.** Free Edition = one workspace, so `dev` and `prod` are **bundle targets** that differ by
-schema prefix (`dev_bronze`, … vs `bronze`, …) and by pipeline/job name suffix.
+schema prefix (`dev_bronze`, … vs `bronze`, …) and by pipeline/job names (the bundle's development
+mode adds a `[dev <user>]` prefix).
 
 ## 4. Metadata-driven pipeline
 
@@ -68,7 +73,7 @@ supplier:
   reader_options: {header: true}
   schema: "supplier_id STRING, supplier_name STRING, ..."   # explicit, no inference
   keys: [supplier_id]
-  load_type: scd2                    # scd2 | scd1 | append | snapshot
+  load_type: scd2                    # scd2 | scd1 | snapshot
   sequence_by: updated_at
   track_history_columns: [supplier_name, status, payment_terms_code, ...]
   rules:                             # row-level SQL predicates → expectations + quarantine reason codes
@@ -85,10 +90,17 @@ supplier:
 
 ### bronze — raw, append-only
 - Streaming table per source; Auto Loader (`cloudFiles`) with explicit schema and `_rescued_data`.
+- **Text formats are read as strings:** every scalar column of a CSV, JSON or XML source is declared
+  `STRING` (nested objects and arrays keep their shape, with `STRING` leaves). A malformed value therefore
+  reaches bronze exactly as it was sent; typing happens in silver. Parquet keeps its own types.
 - Metadata columns: `_source_file` (`_metadata.file_path`), `_file_modification_time`, `_ingested_at`.
 - Nested JSON (purchase orders) and XML (invoices, `rowTag = Invoice`) stored as read; flattening in silver.
 
 ### silver — validated, typed, versioned
+**Typing:** columns are converted with `try_cast`. A `NULL` result from a non-empty value is
+`BAD_TYPE`; an empty value is a missing value (`NULL_KEY` / `NULL_REQUIRED`). `BAD_TYPE` is evaluated
+before the rules that use the typed value, so one bad value gives one reason.
+
 **Quality split (the quarantine pattern):** first a validation view joins each row to its referenced
 tables and adds `fk_ok_<column>` flags (→ reason `UNKNOWN_FK`); then rules from config produce two outputs:
 - `silver_<source>_clean` — streaming table with `@dp.expect_all_or_drop(rules)`; only valid rows.
@@ -101,8 +113,13 @@ tables and adds `fk_ok_<column>` flags (→ reason `UNKNOWN_FK`); then rules fro
 |---|---|---|
 | `scd2` | location, spend_category, supplier, cost_center | `AUTO CDC … STORED AS SCD TYPE 2`, `SEQUENCE BY updated_at`, `TRACK HISTORY ON` the configured columns → `__START_AT` / `__END_AT` |
 | `scd1` | purchase_order, purchase_order_line, supplier_invoice | `AUTO CDC … STORED AS SCD TYPE 1`, `SEQUENCE BY updated_at` — out-of-order updates are handled by the engine |
-| `append` | invoice_payment, exchange_rate | streaming table, dedupe on key |
-| `snapshot` | currency, payment_terms | small lookups; latest file wins (AUTO CDC SCD-1 on key) |
+| `scd1` | exchange_rate, invoice_payment | `AUTO CDC … STORED AS SCD TYPE 1` on the business key, `SEQUENCE BY _file_modification_time` (these sources have no `updated_at`; a later file wins) |
+| `snapshot` | currency, payment_terms | small lookups; latest file wins (AUTO CDC SCD-1 on key, `SEQUENCE BY _file_modification_time`) |
+
+**Duplicates:** every silver table is loaded by `AUTO CDC`, so it is the only deduplication
+mechanism. An exact duplicate row is not a quality failure: it passes the rules, and `AUTO CDC`
+keeps one row per key (and version). Both copies carry the same sequence value; that this gives
+exactly one row is to be verified on Databricks when each flow is built (stages 4–6).
 
 Purchase orders: one bronze table → two silver flows (header, exploded lines). A PO with any invalid
 line is quarantined as a whole.
@@ -118,15 +135,24 @@ line is quarantined as a whole.
 | Table | Grain | Key columns |
 |---|---|---|
 | `run_log` | job run × task | `job_run_id, task, started_at, finished_at, status, error_message` |
-| `ingestion_log` | file | `job_run_id, source, file, rows_bronze, rows_silver, rows_quarantined, status (LOADED / PARTIAL / REJECTED)` |
+| `ingestion_log` | file | `job_run_id, source, file, rows_bronze, rows_silver_clean, rows_quarantined, rows_deduped, status (LOADED / PARTIAL / REJECTED)` |
 | `expectation_metrics` | run × table × rule | taken from the pipeline **event log** (`event_log()` TVF): passed / failed counts per expectation |
 
 **Reconciliation rule:** for every file processed in this run,
-`rows_bronze = rows_silver + rows_quarantined`. Mismatch → task fails → `notify_on_failure` runs.
+`rows_bronze = rows_silver_clean + rows_quarantined`. Mismatch → task fails → `notify_on_failure` runs.
+`rows_silver_clean` counts the rows of `silver_<source>_clean`, **before** deduplication.
+`rows_deduped` is reported separately and is not part of the equation: it is `rows_silver_clean` minus
+the number of distinct keys among those rows. `PARTIAL` means that some rows were quarantined.
 
-**File-level problems** (empty file, missing column, schema drift) are detected here too: an empty file
-produces no bronze rows; a missing column shows up as `_rescued_data` / null keys and the whole file is
-marked `REJECTED` when its quarantine share exceeds a threshold.
+**File-level problems** are detected here too. A file is marked `REJECTED` only for a file-level
+defect: **empty file** (no bronze rows, so the check must start from the files in the Volume),
+**missing required column**, or **schema drift** (`data_model.md` §5.1). Bad rows are always
+quarantined one by one; their number or share never rejects a file.
+
+`reconcile` does not modify business tables, so `REJECTED` records and reports a bad file but does not
+remove rows that already passed the row rules. In a file without a key column every row is
+quarantined (`NULL_KEY`). How to treat a file that lacks another required column is decided with
+the stage 4 rules and stage 8.
 
 ## 7. Re-runs and idempotency
 
@@ -144,7 +170,7 @@ marked `REJECTED` when its quarantine share exceeds a threshold.
 | Serverless only | serverless pipeline + serverless job tasks; no cluster config |
 | ≤ 5 concurrent job tasks | job has 3 tasks; parallelism lives inside the pipeline |
 | One active pipeline per type | exactly one pipeline holds all layers |
-| Limited outbound internet | generator uses stdlib + PySpark only |
+| Limited outbound internet | generator uses the stdlib + pyarrow only; no downloads at runtime |
 | Fair-usage quota | demo-sized volumes (data_model.md), `small` scale for tests |
 | Single workspace | dev/prod via bundle targets + schema prefix |
 

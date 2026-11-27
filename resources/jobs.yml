@@ -1,0 +1,51 @@
+# Serverless jobs: no cluster settings. Tasks get the project wheel through their environment.
+resources:
+  jobs:
+    generate_data:
+      name: generate_data
+      max_concurrent_runs: 1
+
+      # Override at run time, for example:
+      #   databricks bundle run generate_data -t dev --params run=delta,day=1
+      parameters:
+        - name: scale
+          default: small
+        - name: seed
+          default: "42"
+        - name: run
+          default: day0
+        - name: day
+          default: "0"
+        - name: bad_file
+          default: none
+
+      tasks:
+        - task_key: generate_data
+          environment_key: default
+          spark_python_task:
+            python_file: ../jobs/generate_data.py
+            # The Volumes are created by the setup job (PLAN.md, stage 2).
+            # Manifests go to a separate Volume: a file written under `landing` would fire
+            # the file arrival trigger.
+            parameters:
+              - --output
+              - /Volumes/${var.catalog}/${var.schema_prefix}ops/landing
+              - --manifest-output
+              - /Volumes/${var.catalog}/${var.schema_prefix}ops/manifests
+              - --scale
+              - "{{job.parameters.scale}}"
+              - --seed
+              - "{{job.parameters.seed}}"
+              - --run
+              - "{{job.parameters.run}}"
+              - --day
+              - "{{job.parameters.day}}"
+              - --bad-file
+              - "{{job.parameters.bad_file}}"
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "3" # Python 3.12, as in .python-version
+            dependencies:
+              - ../dist/*.whl

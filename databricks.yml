@@ -1,8 +1,19 @@
-# Databricks Asset Bundle. No resources yet: pipeline and jobs arrive in later stages.
+# Databricks Asset Bundle. The pipeline and the other jobs arrive in later stages.
 # The workspace host is deliberately absent; the CLI takes it from DATABRICKS_HOST
 # or ~/.databrickscfg.
 bundle:
   name: wd-procurement-lakehouse
+
+include:
+  - resources/*.yml
+
+# Built on deploy and installed into the serverless job environments.
+artifacts:
+  procurement_wheel:
+    type: whl
+    build: uv build --wheel
+    # A new wheel version per deploy, so serverless does not reuse a cached older build.
+    dynamic_version: true
 
 variables:
   catalog:

@@ -9,7 +9,7 @@ All values are generated; IDs use readable prefixes (`SUP-00042`, `PO-0001234`).
 |---|---|---|---|---:|---:|
 | 1 | `currency` | CSV | overwrite | 12 | — |
 | 2 | `payment_terms` | CSV | overwrite | 6 | — |
-| 3 | `exchange_rate` | CSV | append | 12 × 365 | 12 |
+| 3 | `exchange_rate` | CSV | merge | 12 × 365 | 12 |
 | 4 | `location` | JSON (array) | **SCD-2** | 50 | 0–3 changes |
 | 5 | `spend_category` | CSV | **SCD-2** | 40 | 0–2 changes |
 | 6 | `supplier` | CSV | **SCD-2** | 3 000 | ~30 new, ~60 changed |
@@ -17,14 +17,33 @@ All values are generated; IDs use readable prefixes (`SUP-00042`, `PO-0001234`).
 | 8 | `purchase_order` | JSON Lines (lines nested) | merge | 50 000 | ~500 new, ~1 500 status updates |
 | 9 | `purchase_order_line` | ← exploded from #8 | merge | ~150 000 | ~1 500 |
 | 10 | `supplier_invoice` | XML | merge | 40 000 | ~400 new, ~800 updates |
-| 11 | `invoice_payment` | Parquet | append | 35 000 | ~400 |
+| 11 | `invoice_payment` | Parquet | merge | 35 000 | ~400 |
 
-`small` scale (tests/CI) ≈ 1% of `full`. Each delta contains **2–5 % deliberately bad rows** (section 5).
+`small` scale (tests/CI) is about 1 % of `full`, with floors for the small tables:
+
+| Source | `small`, day 0 | `small`, per delta |
+|---|---:|---:|
+| `currency` / `payment_terms` | 12 / 6 | — |
+| `exchange_rate` | 12 × 365 (every day, so USD joins work) | 12 |
+| `location` | 5 | 0–1 changes |
+| `spend_category` | 12 | 0–1 changes |
+| `supplier` | 30 | 1 new, 2 changed |
+| `cost_center` | 10 | 1 changed |
+| `purchase_order` (lines follow) | 500 | 5 new, 15 updates |
+| `supplier_invoice` | 400 | 4 new, 8 updates |
+| `invoice_payment` | 350 | 4 |
+
+In addition, each delta holds one out-of-order record for `supplier`, `purchase_order` and
+`supplier_invoice` (section 5.2). A source without changes on a day gets no file. Each delta also
+contains **deliberately bad rows** (section 5).
+
+**Dates:** day 0 is the snapshot of 2025-12-31, with facts dated in 2025 and day-0 dimension versions
+dated in 2024. Delta *N* (1–365) happens *N* days later. The same seed and arguments give the same files.
 
 Common columns:
-- **bronze**: all source columns as declared + `_source_file`, `_file_modification_time`, `_ingested_at`, `_rescued_data`.
+- **bronze**: all source columns as declared (`STRING` for CSV, JSON and XML; Parquet keeps its types) + `_source_file`, `_file_modification_time`, `_ingested_at`, `_rescued_data`. The column types in sections 2–4 are the **silver** types.
 - **silver SCD-2** (AUTO CDC): `__START_AT`, `__END_AT` (null = current) added by the engine; `updated_at` is the sequence column.
-- **silver SCD-1 / append**: `_source_file`, `_ingested_at` kept for provenance.
+- **silver SCD-1**: `_source_file`, `_ingested_at` kept for provenance.
 - **quarantine_&lt;source&gt;**: source columns + `reason_code`, `reason_detail`, `_source_file`, `_ingested_at`.
 
 Legend: **PK** = business key, **H** = tracked column (`TRACK HISTORY ON`, a change creates a new SCD-2 version), **FK** → referenced table.
@@ -56,7 +75,7 @@ EUR,Euro,2,true
 | `discount_pct` | DECIMAL(5,2) | nullable |
 | `discount_days` | INT | nullable; required if `discount_pct` set |
 
-### 2.3 `exchange_rate` — CSV, append + dedupe
+### 2.3 `exchange_rate` — CSV, merge on key
 | Column | Type | Notes |
 |---|---|---|
 | `rate_date` | DATE | **PK** (with currency) |
@@ -191,9 +210,16 @@ One JSON object per line; `lines` array is exploded into `purchase_order_line` i
   </Invoice>
 </Invoices>
 ```
-XML element names are PascalCase; silver renames them to snake_case via config.
+XML element names are PascalCase; silver renames them to snake_case via config. A null `po_id` is
+written by leaving `PoId` out.
 
-### 4.3 `invoice_payment` — Parquet, append + dedupe
+**Status rules in the generated data:** an invoice becomes `PAID` only when its payments cover its
+total (`amount + tax_amount`), and then it does so in the same run. Only `APPROVED` invoices receive
+payments, and payments never exceed the total. Only unpaid invoices are `DISPUTED` or `VOID`.
+A delta's invoice updates are, in this order: invoices paid in full that day (→ `PAID`), status steps
+of `RECEIVED` / `DISPUTED` invoices, and later `due_date`s of open invoices to fill the daily volume.
+
+### 4.3 `invoice_payment` — Parquet, merge on key
 | Column | Type | Notes |
 |---|---|---|
 | `payment_id` | STRING | **PK**, `PAY-0000001` |
@@ -214,24 +240,55 @@ XML element names are PascalCase; silver renames them to snake_case via config.
 | required columns present | file | `MISSING_COLUMN` | `supplier_id` absent from CSV header |
 | rescued data share ≤ 5 % | file | `SCHEMA_DRIFT` | many values not matching schema |
 | not null | row | `NULL_KEY` / `NULL_REQUIRED` | `po_id` is null |
-| unique in batch | row | `DUPLICATE_KEY` | same `invoice_id` twice in one file |
-| type / parse | row | `BAD_TYPE` | `order_date = "2026-13-45"` |
+| exact duplicate | row | `DUPLICATE_KEY` | the same row twice in one file. **Not quarantined:** deduplicated by `AUTO CDC` (outcome `DEDUPED`); the code is used in the generator manifest and is not a quarantine reason |
+| type / parse | row | `BAD_TYPE` | `order_date = "2026-13-45"`: `try_cast` of a non-empty value gives `NULL` (text formats only) |
 | enum | row | `BAD_ENUM` | `status = "APPROVD"` |
 | range | row | `OUT_OF_RANGE` | `amount <= 0` |
 | cross-column | row | `RULE_VIOLATION` | `due_date < invoice_date`, `line_amount ≠ qty × price` |
 | referential (FK) | row | `UNKNOWN_FK` | `supplier_id` not in current suppliers |
 
 Rejected rows → `silver.quarantine_<source>` (record + reason code). Valid rows continue.
-File-level checks are evaluated by the `reconcile` task (see architecture.md §6).
+File-level checks are evaluated by the `reconcile` task (see architecture.md §6). Only they reject
+a file: bad rows are quarantined individually, however many there are.
+Rows that share a key but differ are not covered by these checks; the generator does not produce them
+within one sequence value.
 A PO whose **any** line fails is rejected **as a whole** (header + lines) — keeps header totals consistent.
 
 ### 5.2 Bad rows the generator injects (per delta)
-`NULL_KEY`, `DUPLICATE_KEY`, `BAD_TYPE` (date), `BAD_ENUM`, `OUT_OF_RANGE` (negative amount),
-`RULE_VIOLATION` (due before invoice; line amount mismatch), `UNKNOWN_FK` (non-existent supplier).
-Optionally one whole bad file per run: `EMPTY_FILE` or `MISSING_COLUMN`.
+Day 0 is clean. Every delta file of the sources below gets bad rows: about 3 % of the file, but at
+least one of each applicable type. Small files therefore have a much higher share (`small` scale, and
+`exchange_rate` at any scale: 4 of 16 rows).
 
-Every injected defect is also written to a generator **manifest** (`expected_rejections.json`), so an
-integration test can assert *exactly* which rows must land in quarantine.
+| Source | `NULL_KEY` | `DUPLICATE_KEY` | `BAD_TYPE` | `BAD_ENUM` | `OUT_OF_RANGE` | `RULE_VIOLATION` | `UNKNOWN_FK` |
+|---|---|---|---|---|---|---|---|
+| `exchange_rate` | ✔ | ✔ | `rate_date` | | negative rate | | |
+| `supplier` | ✔ | ✔ | `updated_at` | `status` | | | |
+| `purchase_order` | ✔ | ✔ | `order_date` | `status` | negative line | line amount mismatch | supplier |
+| `supplier_invoice` | ✔ | ✔ | `invoice_date` | `status` | negative amount | due before invoice | supplier |
+| `invoice_payment` | ✔ | ✔ | — (typed Parquet) | `payment_method` | negative amount | | |
+
+- Bad rows are **extra** rows with exactly one defect each. Valid rows never reference them, so one
+  rejection cannot cause others. A duplicate is an exact copy of a valid row earlier in the same file.
+- Optionally (`--bad-file`) one extra bad `supplier` file next to the valid one: `empty` (header only)
+  or `missing_column` (no `supplier_id`).
+
+Every injected defect is written to a generator **manifest** (`expected_rejections.json`), so an
+integration test can assert *exactly* which rows must land in quarantine:
+
+- `rejections`: one entry per bad row with `file`, `record_number` (1-based), `key`, `reason_code`,
+  `detail`, the raw `record` (identifies rows with a null key) and `expected_outcome`.
+- `bad_files`: one entry per bad file with `reason_code`, `row_count` and `expected_outcome`.
+- `expected_outcome`: `QUARANTINED` (rows must be in quarantine; also used for `missing_column`) |
+  `DEDUPED` (the row appears once in silver and not in quarantine) | `FILE_REJECTED` (the empty file:
+  rejected, with no row to quarantine).
+- `expected_changes`: valid rows planted for later stages, in every delta:
+
+| Source | `change_type` | `expected_effect` |
+|---|---|---|
+| `supplier` (one that has invoices) | `PAYMENT_TERMS_CHANGE` | `NEW_VERSION` |
+| `supplier` | `UNTRACKED_ONLY_CHANGE` (`contact_email`) | `NO_NEW_VERSION` |
+| `supplier` | `OUT_OF_ORDER` (older `updated_at`) | `CURRENT_VERSION_UNCHANGED`: SCD-2 should add it to history, not ignore it |
+| `purchase_order`, `supplier_invoice` | `OUT_OF_ORDER` | `IGNORED` (SCD-1) |
 
 ## 6. Gold marts
 
