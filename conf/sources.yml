@@ -1,0 +1,153 @@
+# Metadata of all sources (docs/architecture.md section 4, docs/data_model.md sections 2-4).
+# Loaded and validated by src/procurement/config.py.
+#
+# schema          what bronze reads. CSV, JSON and XML: every leaf is STRING; typing happens in silver.
+# rename          bronze path -> silver column. All column names below it are silver names.
+# reader_options  format options; the shared Auto Loader options are added by the pipeline.
+# rules           row-level predicates; added in stage 4.
+
+currency:
+  format: csv
+  reader_options: {header: true, escape: '"'}
+  schema: "currency_code STRING, currency_name STRING, minor_units STRING, is_active STRING"
+  keys: [currency_code]
+  load_type: snapshot
+  sequence_by: _file_modification_time
+
+payment_terms:
+  format: csv
+  reader_options: {header: true, escape: '"'}
+  schema: >-
+    payment_terms_code STRING, description STRING, due_days STRING, discount_pct STRING,
+    discount_days STRING
+  keys: [payment_terms_code]
+  load_type: snapshot
+  sequence_by: _file_modification_time
+
+exchange_rate:
+  format: csv
+  reader_options: {header: true, escape: '"'}
+  schema: "rate_date STRING, currency_code STRING, rate_to_usd STRING"
+  keys: [rate_date, currency_code]
+  load_type: scd1
+  sequence_by: _file_modification_time
+  foreign_keys:
+    currency_code: currency
+
+location:
+  format: json
+  reader_options: {multiLine: true} # the file is one JSON array
+  schema: >-
+    location_id STRING, location_name STRING, country_code STRING, city STRING, region STRING,
+    address STRUCT<line1: STRING, postal_code: STRING>, is_active STRING, updated_at STRING
+  rename:
+    address.line1: address_line1
+    address.postal_code: postal_code
+  keys: [location_id]
+  load_type: scd2
+  sequence_by: updated_at
+  track_history_columns:
+    [location_name, country_code, city, region, address_line1, postal_code, is_active]
+
+spend_category:
+  format: csv
+  reader_options: {header: true, escape: '"'}
+  schema: >-
+    category_id STRING, category_name STRING, parent_category_id STRING, level STRING,
+    is_active STRING, updated_at STRING
+  keys: [category_id]
+  load_type: scd2
+  sequence_by: updated_at
+  track_history_columns: [category_name, parent_category_id, is_active]
+  foreign_keys:
+    parent_category_id: spend_category
+
+supplier:
+  format: csv
+  reader_options: {header: true, escape: '"'}
+  schema: >-
+    supplier_id STRING, supplier_name STRING, tax_id STRING, country_code STRING, city STRING,
+    address_line1 STRING, spend_category_id STRING, payment_terms_code STRING,
+    default_currency_code STRING, status STRING, contact_email STRING, updated_at STRING
+  keys: [supplier_id]
+  load_type: scd2
+  sequence_by: updated_at
+  track_history_columns:
+    [supplier_name, country_code, city, address_line1, spend_category_id, payment_terms_code,
+     default_currency_code, status]
+  foreign_keys:
+    spend_category_id: spend_category
+    payment_terms_code: payment_terms
+    default_currency_code: currency
+
+cost_center:
+  format: json
+  reader_options: {multiLine: true} # the file is one JSON array
+  schema: >-
+    cost_center_id STRING, cost_center_name STRING, parent_cost_center_id STRING,
+    owner STRUCT<name: STRING, email: STRING>, location_id STRING, is_active STRING,
+    updated_at STRING
+  rename:
+    owner.name: owner_name
+    owner.email: owner_email
+  keys: [cost_center_id]
+  load_type: scd2
+  sequence_by: updated_at
+  track_history_columns:
+    [cost_center_name, parent_cost_center_id, owner_name, location_id, is_active]
+  foreign_keys:
+    parent_cost_center_id: cost_center
+    location_id: location
+
+purchase_order:
+  format: json # JSON Lines: one object per line, so no multiLine
+  schema: >-
+    po_id STRING, supplier_id STRING, cost_center_id STRING, order_date STRING,
+    currency_code STRING, status STRING, buyer_name STRING, updated_at STRING,
+    lines ARRAY<STRUCT<line_no: STRING, spend_category_id: STRING, item_description: STRING,
+    quantity: STRING, unit_price: STRING, line_amount: STRING>>
+  # Keys and references of the exploded lines are added in stage 6.
+  keys: [po_id]
+  load_type: scd1
+  sequence_by: updated_at
+  foreign_keys:
+    supplier_id: supplier
+    cost_center_id: cost_center
+    currency_code: currency
+
+supplier_invoice:
+  format: xml
+  reader_options: {rowTag: Invoice}
+  schema: >-
+    InvoiceId STRING, PoId STRING, SupplierId STRING, InvoiceDate STRING, DueDate STRING,
+    Currency STRING, Amount STRING, TaxAmount STRING, Status STRING, UpdatedAt STRING
+  rename:
+    InvoiceId: invoice_id
+    PoId: po_id
+    SupplierId: supplier_id
+    InvoiceDate: invoice_date
+    DueDate: due_date
+    Currency: currency_code
+    Amount: amount
+    TaxAmount: tax_amount
+    Status: status
+    UpdatedAt: updated_at
+  keys: [invoice_id]
+  load_type: scd1
+  sequence_by: updated_at
+  foreign_keys:
+    po_id: purchase_order
+    supplier_id: supplier
+    currency_code: currency
+
+invoice_payment:
+  format: parquet # keeps its own types
+  schema: >-
+    payment_id STRING, invoice_id STRING, payment_date DATE, amount DECIMAL(18,2),
+    currency_code STRING, payment_method STRING
+  keys: [payment_id]
+  load_type: scd1
+  sequence_by: _file_modification_time
+  foreign_keys:
+    invoice_id: supplier_invoice
+    currency_code: currency

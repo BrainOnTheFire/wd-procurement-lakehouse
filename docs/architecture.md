@@ -77,6 +77,7 @@ supplier:
   format: csv                        # csv | json | xml | parquet
   reader_options: {header: true}
   schema: "supplier_id STRING, supplier_name STRING, ..."   # explicit, no inference
+  rename: {}                         # optional: bronze path → silver column (see below)
   keys: [supplier_id]
   load_type: scd2                    # scd2 | scd1 | snapshot
   sequence_by: updated_at
@@ -91,6 +92,20 @@ supplier:
 
 (Same idea as the registry table that drove routing in the original integration.)
 
+`schema` describes what bronze reads, so it uses the names found in the files. All other column
+names (`keys`, `sequence_by`, `track_history_columns`, `foreign_keys`, `rules`) are **silver**
+names. Where the two differ, `rename` maps one to the other: XML element names, and nested fields
+that silver flattens:
+
+```yaml
+  rename: {address.line1: address_line1, address.postal_code: postal_code}
+```
+
+Bronze does not apply `rename`: it keeps the original names and nesting. The config loader uses it
+to validate column references; silver applies it (stage 4 onwards). A struct whose fields are all
+renamed has no silver column of its own, and fields inside an array cannot be renamed. Keys and
+references of purchase order lines are added to the config in stage 6, `rules` in stage 4.
+
 ## 5. Layers inside the pipeline
 
 ### bronze — raw, append-only
@@ -98,7 +113,18 @@ supplier:
 - **Text formats are read as strings:** every scalar column of a CSV, JSON or XML source is declared
   `STRING` (nested objects and arrays keep their shape, with `STRING` leaves). A malformed value therefore
   reaches bronze exactly as it was sent; typing happens in silver. Parquet keeps its own types.
-- Metadata columns: `_source_file` (`_metadata.file_path`), `_file_modification_time`, `_ingested_at`.
+- The schema is fixed (`cloudFiles.schemaEvolutionMode: none`); what does not match it goes to
+  `_rescued_data`. Schema locations and checkpoints are left to the pipeline, and new files are found
+  by directory listing (the default).
+- Format options: CSV `header` and `escape: '"'` (quotes are doubled inside a quoted value);
+  `location` and `cost_center` are JSON arrays (`multiLine`); `purchase_order` is JSON Lines.
+- **CSV columns are matched by header name,** not by position (checked on `dev`, 2026-11-27, with
+  the options above; `enforceSchema` is not set). A `supplier` file without `supplier_id`, its
+  first column, gave `NULL` in `supplier_id` and left the other values in place
+  ([query](../tests/integration/stage3_csv_header_check.sql)). Stage 4 can rely on this: such rows
+  are `NULL_KEY`. `_rescued_data` stayed `NULL`, so it does not reveal a missing column; the
+  file-level `MISSING_COLUMN` check (§6) needs another signal. Reordered columns were not tested.
+- Metadata columns: `_source_file` (`_metadata.file_path`), `_file_modification_time` (`_metadata.file_modification_time`), `_ingested_at`.
 - Nested JSON (purchase orders) and XML (invoices, `rowTag = Invoice`) stored as read; flattening in silver.
 
 ### silver — validated, typed, versioned

@@ -1,4 +1,4 @@
-# Databricks Asset Bundle. The pipeline and the ingest job arrive in later stages.
+# Databricks Asset Bundle. The ingest job arrives in a later stage.
 # The workspace host is deliberately absent; the CLI takes it from DATABRICKS_HOST
 # or ~/.databrickscfg.
 bundle:
