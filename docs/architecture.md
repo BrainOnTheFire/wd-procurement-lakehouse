@@ -24,10 +24,11 @@ Defined in [jobs.yml](../resources/jobs.yml).
 - **Trigger:** it watches `ops.landing/` with its subfolders and starts a run after 60 seconds
   without new files (`wait_after_last_change_seconds`, the smallest value allowed), because
   `generate_data` writes one file after another.
-- **Paused on `dev` by default**, to save quota: otherwise every file in `landing` starts a run.
-  `pause_status` is the bundle variable `ingest_trigger_pause_status`
-  ([databricks.yml](../databricks.yml)), `PAUSED` by default. For a demo or a test, deploy with
-  the trigger on; the next deploy without `--var` pauses it again:
+- **Paused by default on `dev` and `prod`**, to save quota: otherwise every file in `landing`
+  starts a run, and both targets use the quota of one workspace. `pause_status` is the bundle
+  variable `ingest_trigger_pause_status` ([databricks.yml](../databricks.yml)), `PAUSED` by
+  default; no target overrides it. For a demo or a test, deploy with the trigger on; the next
+  deploy without `--var` pauses it again:
 
   ```bash
   databricks bundle deploy -t dev --var ingest_trigger_pause_status=UNPAUSED
@@ -35,10 +36,10 @@ Defined in [jobs.yml](../resources/jobs.yml).
 
   The job sets `pause_status` itself, which wins over what development mode does to triggers, so
   the variable also works on `dev`. A run started by hand works whether paused or not.
-- **`prod` is `UNPAUSED`:** reacting to arriving files is what the job is for, and nothing writes
-  to the `prod` landing Volume by itself, so an idle trigger starts no runs. `prod` is not
-  deployed yet. A smoke run in stage 9 that drops files there would also start a triggered run,
-  so it has to wait for that run instead of starting a second one.
+- **The cost on `prod`:** reacting to arriving files is what the job is for, but there too it does
+  so only after such a deploy. A run started by hand is exactly one run, as long as nothing writes
+  to the landing Volume while the trigger is on. For `prod`,
+  [CD](#continuous-deployment) can be started by hand with the trigger on.
 - **Run status:** Databricks judges a job run by its
   [leaf tasks](https://docs.databricks.com/aws/en/jobs/monitor). If `notify_on_failure`
   succeeded after a failed task, the run would be "Succeeded with failures", which
@@ -77,6 +78,7 @@ Plus Unity Catalog **Lineage** on every table, for free.
 | **Job** | trigger, task order, conditions, retries, `max_concurrent_runs: 1`, notifications | data transformations |
 | **`reconcile` task** (Python) | per-file reconciliation, `ops.ingestion_log`, `ops.run_log`, reading expectation metrics from the pipeline **event log**; fails on a mismatch, a rejected file or a failed pipeline update | modifying business tables |
 | **`notify_on_failure` task** (Python) | its `ops.run_log` row; fails on purpose so that the run fails and the job sends its email | sending anything itself |
+| **Job `smoke`** (Python) | read-only [health checks](#smoke-checks) of a deployed target, run by hand or by CD | writing any table |
 
 Rule of thumb: **anything that transforms business data lives in the pipeline; anything that observes
 or reports on a run lives in Python tasks.**
@@ -591,6 +593,99 @@ Checked on `dev` (2026-11-28) with two builds of one commit, both with uncommitt
 - Deploying identical package code again keeps the hash, so the check can be OK before any update
   has run that deploy.
 
+### Smoke checks
+
+The job `smoke` ([jobs.yml](../resources/jobs.yml)) says whether a deployed target is healthy
+([smoke_checks.py](../src/procurement/ops/smoke_checks.py)). It runs after a `procurement_ingest`
+run, takes the expected content hash as a job parameter, only reads tables, and has no trigger.
+All checks run, and the task fails if any of them does. [CD](#continuous-deployment) runs it. A
+`procurement_ingest` run without new files checks no file, so its success says little about the
+tables.
+
+| Check | OK when |
+|---|---|
+| `package` | `ops.pipeline_package` has exactly one row, and its hash is a SHA-256 that equals the expected one (the rule of the [package check](#package-record-and-check)) |
+| `bronze` | every source of `sources.yml` has rows in its bronze table |
+| `fct_spend` | it has rows, one `invoice_id` each, and as many as silver `supplier_invoice` |
+| `ingestion_log` | it has rows, none is `MISMATCH`, and each satisfies the reconciliation rule |
+
+- **Any data:** the checks compare tables with each other and hold no counts of a certain delta.
+  `REJECTED` rows are allowed, so a bad file of a demo does not fail every later smoke run.
+- **Not a data test:** values, SCD-2 history and the point-in-time join are covered by the stage
+  checks in [tests/integration/](../tests/integration/).
+- **Hash limit:** after a deploy with unchanged package files the hash check can pass on the row of
+  an earlier update. The row's `recorded_at` is printed and not checked.
+
+Checked on `dev` (2026-11-28, day 0 to delta 8): a deploy, a `procurement_ingest` run without new
+files (succeeded, 287 s, 0 files checked), then `smoke` (succeeded, 45 s): the hash matched, 10
+bronze tables held 6366 rows, `fct_spend` had 432 rows for 432 silver invoices, and the 68 rows
+of `ingestion_log` had no mismatch. The trigger stayed paused.
+
+A second `smoke` run got a wrong hash: only `package` was reported as failed, the job run was
+`FAILED`, and `bundle run` exited with 1. The other three checks have failed on local Spark only.
+
+**`recorded_at`:** that update replaced the row of 12:31:14 UTC with one of 13:36:37, but it also
+ran changed package code. The event log shows a complete recompute of `pipeline_package` in every
+update of that day since 11:23, among them four (12:06 to 12:29) that ran the same build as the
+update before them, as the build time in the row implies. All four loaded new files. An update
+with both unchanged code and no new files has not been observed.
+
+### Continuous deployment
+
+[cd.yml](../.github/workflows/cd.yml) deploys `prod` after a push to `main`, unless the push
+changes only Markdown files and `docs/`. It can also be started by hand on `main`.
+
+1. The [CI](../.github/workflows/ci.yml) checks run again on the merged code.
+2. `bundle deploy -t prod`, without `--auto-approve`: a deploy that would delete or recreate a
+   resource is meant to fail.
+3. `setup`, which creates only what is missing. It does not migrate a table whose columns changed.
+4. One `procurement_ingest` run. CD writes no files, so it loads only what is new.
+5. The expected hash of the deployed wheel, then [`smoke`](#smoke-checks) with it.
+
+- **Data:** CD generates none. Before its first run, `prod` has to be set up and day 0 loaded
+  once by hand: bronze needs every source folder.
+- **Trigger:** a deploy after a push pauses it. A run by hand takes `trigger_pause_status`;
+  with `UNPAUSED` it still runs all the steps, and the next deploy pauses the trigger again.
+- **No rollback:** if a later step fails, the new version stays deployed. Revert the commit and
+  merge again.
+- **One deploy at a time:** the concurrency group covers this workflow only, not a deploy or a
+  run from a developer machine.
+- **Shared workspace:** `dev` and `prod` share the quota, and Free Edition allows one active
+  pipeline per type, so do not run a `dev` update during CD.
+- **Credentials:** the repository secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN` (PLAN.md, D3).
+  The token's user owns what CD deploys, and receives the failure emails of its job runs.
+- **Not verified:** the workflow has not run yet, so nothing is known about a deploy from a GitHub
+  runner with these secrets. That `bundle run` exits with an error for a failed job run, which the
+  steps rely on, was tried once, from a developer machine ([smoke checks](#smoke-checks)).
+
+### First `prod` deploy
+
+Done once by hand, before CD's first run. The steps marked once load the data; CD repeats the
+others on every run.
+
+| Order | Command (`-t prod`) | How often | Result on 2026-11-28 |
+|---|---|---|---|
+| 1 | `bundle deploy` | every CD run | 4 jobs and the pipeline created, in 20 s |
+| 2 | `bundle run setup` | every CD run | 4 schemas, 2 managed Volumes, 3 `ops` tables; the catalog existed |
+| 3 | `bundle run generate_data` (day 0, `small`, seed 42) | **once** | 10 files with 5705 records, and the day-0 manifest |
+| 4 | `bundle run procurement_ingest` | every CD run; the first one is the **backfill** | succeeded, 295 s: 10 files `LOADED`, 5705 bronze rows, none quarantined |
+| 5 | `deployed_package`, then `bundle run smoke` | every CD run | all checks OK, 42 s: 10 bronze tables, 400 rows in `fct_spend` for 400 silver invoices, 10 logged files |
+
+- **Backfill** needs no mechanism of its own: day 0 holds the history, and the first update loads
+  it.
+- **Day 0 is generated once.** A second run writes the same file names. Auto Loader is not
+  expected to read them again (not tried), and with a changed generator the manifest would then
+  describe other data than the tables hold.
+- **Two pipelines:** `prod`'s pipeline was created next to `dev`'s, in a workspace that already
+  had two other pipelines. All were idle. Updates of two pipelines at the same time were not
+  tried.
+- **Build:** commit `1fe327b`, no uncommitted changes. The package hash was the same as that of
+  `dev`'s deploy of an earlier commit with the same package files.
+- **After it:** the one update was `COMPLETED`, `run_log` had `SUCCESS` for `ingest_pipeline` and
+  `reconcile`, and `expectation_metrics` had 139 rows without a failed record. The trigger of
+  `prod` was paused, so the new files started no run: the only `prod` ingest run was the one
+  started by hand. `prod` holds day 0 only.
+
 ## 7. Re-runs and idempotency
 
 - The pipeline is **triggered** (not continuous): each job run processes only new files, then stops.
@@ -607,7 +702,7 @@ Checked on `dev` (2026-11-28) with two builds of one commit, both with uncommitt
 |---|---|
 | Serverless only | serverless pipeline + serverless job tasks; no cluster config |
 | ≤ 5 concurrent job tasks | job has 3 tasks; parallelism lives inside the pipeline |
-| One active pipeline per type | exactly one pipeline holds all layers |
+| One active pipeline per type | one pipeline per target holds all layers; those of `dev` and `prod` exist side by side, and are not meant to run at the same time |
 | Limited outbound internet | generator uses the stdlib + pyarrow only; no downloads at runtime; no task sends mail, the job's own failure notification does (delivered on `dev`, 2026-11-28) |
 | Fair-usage quota | demo-sized volumes (data_model.md), `small` scale for tests |
 | Single workspace | dev/prod via bundle targets + schema prefix |

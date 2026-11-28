@@ -24,8 +24,8 @@ variables:
     description: Prefix for schema names, separating environments in one workspace.
   ingest_trigger_pause_status:
     description: >-
-      PAUSED or UNPAUSED: the file arrival trigger of procurement_ingest. Paused unless a target
-      says otherwise, to save quota. For a demo or a test on dev:
+      PAUSED or UNPAUSED: the file arrival trigger of procurement_ingest. Paused on every target,
+      to save quota. For a demo or a test, on dev for example:
       databricks bundle deploy -t dev --var ingest_trigger_pause_status=UNPAUSED
     default: PAUSED
 
@@ -49,5 +49,3 @@ targets:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
     variables:
       schema_prefix: ""
-      # Production reacts to arriving files; nothing writes to its landing Volume by itself.
-      ingest_trigger_pause_status: UNPAUSED

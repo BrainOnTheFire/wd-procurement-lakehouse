@@ -150,8 +150,8 @@ it ([how it works](docs/architecture.md#6-operational-tables-ops)):
 3. `notify_on_failure` runs after a failure and fails on purpose, so that the run fails and the
    job sends its failure email to the user who deployed it.
 
-**On `dev` the file arrival trigger is paused**, to save quota (`prod` has it on). Start the job
-by hand:
+**The file arrival trigger is paused by default on `dev` and `prod`**, to save quota. Start the
+job by hand:
 
 ```bash
 databricks bundle run procurement_ingest -t dev
@@ -197,3 +197,7 @@ after a deploy that no update has run yet. Check also that the update succeeded
 [ci.yml](.github/workflows/ci.yml) runs on every pull request: ruff, pytest and
 `databricks bundle validate` for both targets. It needs the repository secrets `DATABRICKS_HOST`
 and `DATABRICKS_TOKEN`.
+
+[cd.yml](.github/workflows/cd.yml) runs on a push to `main`, except a docs-only one: the same
+checks, then it deploys `prod`, runs `setup`, `procurement_ingest` and the `smoke` job
+([how it works](docs/architecture.md#continuous-deployment)).

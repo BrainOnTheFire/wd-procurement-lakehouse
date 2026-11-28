@@ -9,7 +9,7 @@ resources:
         enabled: true # a run that cannot start yet waits instead of being skipped
 
       trigger:
-        # PAUSED on dev, UNPAUSED on prod (databricks.yml).
+        # PAUSED on every target, unless a deploy passes --var (databricks.yml).
         pause_status: ${var.ingest_trigger_pause_status}
         file_arrival:
           url: /Volumes/${var.catalog}/${var.schema_prefix}ops/landing/
@@ -63,6 +63,39 @@ resources:
               - --job-run-id={{job.run_id}}
               - --pipeline-state={{tasks.ingest_pipeline.result_state}}
               - --reconcile-state={{tasks.reconcile.result_state}}
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "3" # Python 3.12, as in .python-version
+            dependencies:
+              - ../dist/*.whl
+
+    # Read-only checks of a deployed target, after a procurement_ingest run (CD runs it).
+    smoke:
+      name: smoke
+      max_concurrent_runs: 1
+
+      # The hash that `python -m procurement.ops.deployed_package` prints:
+      #   databricks bundle run smoke -t dev --params expected_content_hash=<hash>
+      # Without it the package check fails.
+      parameters:
+        - name: expected_content_hash
+          default: unset
+
+      tasks:
+        - task_key: smoke
+          # A retry would only delay the failure of a check.
+          max_retries: 0
+          disable_auto_optimization: true
+          environment_key: default
+          spark_python_task:
+            python_file: ../jobs/smoke.py
+            parameters:
+              - --catalog=${var.catalog}
+              - --schema-prefix=${var.schema_prefix}
+              - --sources-path=${workspace.file_path}/conf/sources.yml
+              - --expected-content-hash={{job.parameters.expected_content_hash}}
 
       environments:
         - environment_key: default
