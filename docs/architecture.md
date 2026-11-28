@@ -15,8 +15,44 @@ The solution is a **hybrid**: a **Job** orchestrates, a **Lakeflow Declarative P
 graph LR
   T["file arrival trigger<br/>ops.landing/"] --> P["1. ingest_pipeline<br/>(pipeline task)"]
   P --> R["2. reconcile<br/>(Python)<br/>run_if: ALL_DONE"]
-  R --> N["3. notify_on_failure<br/>(Python)<br/>run_if: AT_LEAST_ONE_FAILED"]
+  P --> N["3. notify_on_failure<br/>(Python)<br/>run_if: AT_LEAST_ONE_FAILED"]
+  R --> N
 ```
+
+Defined in [jobs.yml](../resources/jobs.yml).
+
+- **Trigger:** it watches `ops.landing/` with its subfolders and starts a run after 60 seconds
+  without new files (`wait_after_last_change_seconds`, the smallest value allowed), because
+  `generate_data` writes one file after another.
+- **Paused on `dev` by default**, to save quota: otherwise every file in `landing` starts a run.
+  `pause_status` is the bundle variable `ingest_trigger_pause_status`
+  ([databricks.yml](../databricks.yml)), `PAUSED` by default. For a demo or a test, deploy with
+  the trigger on; the next deploy without `--var` pauses it again:
+
+  ```bash
+  databricks bundle deploy -t dev --var ingest_trigger_pause_status=UNPAUSED
+  ```
+
+  The job sets `pause_status` itself, which wins over what development mode does to triggers, so
+  the variable also works on `dev`. A run started by hand works whether paused or not.
+- **`prod` is `UNPAUSED`:** reacting to arriving files is what the job is for, and nothing writes
+  to the `prod` landing Volume by itself, so an idle trigger starts no runs. `prod` is not
+  deployed yet. A smoke run in stage 9 that drops files there would also start a triggered run,
+  so it has to wait for that run instead of starting a second one.
+- **Run status:** Databricks judges a job run by its
+  [leaf tasks](https://docs.databricks.com/aws/en/jobs/monitor). If `notify_on_failure`
+  succeeded after a failed task, the run would be "Succeeded with failures", which
+  [counts as success for notifications](https://docs.databricks.com/aws/en/jobs/notifications).
+  So **the task fails on purpose**, after it has logged a summary.
+- **Both dependencies:** `notify_on_failure` depends on `ingest_pipeline` too. The documentation
+  does not say whether `run_if` looks further than the listed dependencies. `reconcile` also
+  fails after a failed pipeline update, so either one is enough to start the notification.
+- **Email:** the Python task sends nothing. The email is the job's
+  `email_notifications.on_failure`, to the user who deployed the bundle
+  (`${workspace.current_user.userName}`), so no address is in the repository. It is delivered on
+  Free Edition ([checked on `dev`](#checked-on-dev-2026-11-28)).
+- **Retries:** the two Python tasks have none (`max_retries: 0`,
+  `disable_auto_optimization: true`). The pipeline task keeps the defaults.
 
 **Level 2 — Pipeline `procurement_pipeline`** (how data flows table to table; the graph is drawn by Lakeflow)
 
@@ -39,7 +75,8 @@ Plus Unity Catalog **Lineage** on every table, for free.
 | **Data generator** (job `generate_data`) | writes day0 / delta files into `ops.landing` and `expected_rejections.json` into `ops.manifests`; plain Python (stdlib + pyarrow), no Spark | anything downstream |
 | **Pipeline** | bronze → silver → gold, incremental state (checkpoints), data-quality expectations, quarantine tables, SCD-1/SCD-2, the record of its own package (`ops.pipeline_package`) | run bookkeeping, cross-run reports |
 | **Job** | trigger, task order, conditions, retries, `max_concurrent_runs: 1`, notifications | data transformations |
-| **`reconcile` task** (Python) | per-file reconciliation, `ops.ingestion_log`, `ops.run_log`, reading expectation metrics from the pipeline **event log**; fails the job on mismatch | modifying business tables |
+| **`reconcile` task** (Python) | per-file reconciliation, `ops.ingestion_log`, `ops.run_log`, reading expectation metrics from the pipeline **event log**; fails on a mismatch, a rejected file or a failed pipeline update | modifying business tables |
+| **`notify_on_failure` task** (Python) | its `ops.run_log` row; fails on purpose so that the run fails and the job sends its email | sending anything itself |
 
 Rule of thumb: **anything that transforms business data lives in the pipeline; anything that observes
 or reports on a run lives in Python tasks.**
@@ -58,9 +95,11 @@ manifest must not start a job run.
 
 Checkpoints and schema locations are managed by the pipeline — no checkpoint Volume needed.
 
-The `setup` job creates the catalog, the schemas, both Volumes and the `run_log` and `ingestion_log`
-tables, each only if missing, so running it again changes nothing. It does not migrate an existing
-table. `CREATE CATALOG` from the serverless job worked on Free Edition (checked 2026-11-27). If a
+The `setup` job creates the catalog, the schemas, both Volumes and the `run_log`, `ingestion_log`
+and `expectation_metrics` tables, each only if missing, so running it again changes nothing. It does
+not migrate an existing table: stage 8 added `ingestion_log.reject_reason`, which an older table
+needs through a one-off `ALTER TABLE <ops>.ingestion_log ADD COLUMNS (reject_reason STRING)`
+(done on `dev` on 2026-11-28, while the table was empty). `CREATE CATALOG` from the serverless job worked on Free Edition (checked 2026-11-27). If a
 workspace refuses it, the catalog is created once in Catalog Explorer and the job is run again.
 
 **Environments.** Free Edition = one workspace, so `dev` and `prod` are **bundle targets** that differ by
@@ -381,35 +420,75 @@ and at this size a complete recompute is cheap.
 
 ## 6. Operational tables (`ops`)
 
-The `reconcile` task writes these:
+The job tasks write these ([reconcile.py](../src/procurement/ops/reconcile.py); the decisions are
+plain Python in [reconcile_rules.py](../src/procurement/ops/reconcile_rules.py)):
 
-| Table | Grain | Key columns |
+| Table | Grain | Columns |
 |---|---|---|
 | `run_log` | job run × task | `job_run_id, task, started_at, finished_at, status, error_message` |
-| `ingestion_log` | file | `job_run_id, source, file, rows_bronze, rows_silver_clean, rows_quarantined, rows_deduped, status (LOADED / PARTIAL / REJECTED)` |
-| `expectation_metrics` | run × table × rule | taken from the pipeline **event log** (`event_log()` TVF): passed / failed counts per expectation |
+| `ingestion_log` | file | `job_run_id, source, file, rows_bronze, rows_silver_clean, rows_quarantined, rows_deduped, status (LOADED / PARTIAL / REJECTED / MISMATCH), reject_reason` |
+| `expectation_metrics` | job run × update × flow × dataset × expectation | `job_run_id, update_id, flow, dataset, expectation, passed_records, failed_records` |
 
-Column types of `run_log` and `ingestion_log`: `job_run_id` and the `rows_*` counts are `BIGINT`,
-`started_at` and `finished_at` are `TIMESTAMP`, all other columns are `STRING`. Both are created by
-the `setup` job; `expectation_metrics` is added in stage 8.
+`job_run_id`, the `rows_*` counts and the `*_records` counts are `BIGINT`, `started_at` and
+`finished_at` are `TIMESTAMP`, all other columns are `STRING`. The `setup` job creates the tables.
+All rows are written with `MERGE`, so a retried or repaired task updates its rows.
 
-**Reconciliation rule:** for every file processed in this run,
-`rows_bronze = rows_silver_clean + rows_quarantined`. Mismatch → task fails → `notify_on_failure` runs.
+- **`run_log`:** `reconcile` and `notify_on_failure` each write their own row. `reconcile` also
+  writes the row of `ingest_pipeline`, with its result state and no times. A repair of a run
+  replaces the rows of that run, so an earlier error message is lost.
+- **`file`** is the path below the landing Volume, `<source>/<name>`.
+
+**Reconciliation rule:** for every checked file,
+`rows_bronze = rows_silver_clean + rows_quarantined`.
 `rows_silver_clean` counts the rows of `silver_<source>_clean`, **before** deduplication.
 `rows_deduped` is reported separately and is not part of the equation: it is `rows_silver_clean` minus
-the number of distinct keys among those rows. `PARTIAL` means that some rows were quarantined.
+the number of distinct keys among those rows.
+
+| `status` | Meaning | Task |
+|---|---|---|
+| `LOADED` | the counts add up, nothing quarantined | passes |
+| `PARTIAL` | the counts add up, some rows quarantined | passes |
+| `REJECTED` | a file-level defect (`reject_reason`) | **fails** |
+| `MISMATCH` | the counts do not add up; the row holds them | **fails** |
+
+The task writes `ingestion_log`, then the metrics, then `run_log`, and then fails, so the evidence
+is stored. It also fails if `ingest_pipeline` did not succeed. A failure runs
+`notify_on_failure`.
+
+**Which files a run checks:** the files in the Volume or in the tables that have no final status.
+- `LOADED`, `PARTIAL` and `REJECTED` rows **of another job run** are final: a rejected file fails
+  one run, not every later one.
+- `MISMATCH` is never final: every later run checks the file again, and the task fails while the
+  mismatch remains. When it resolves, the row takes the new counts and job run.
+- Rows **of the current job run** are checked again, so a retry or repair cannot pass just because
+  the first attempt had logged the file.
+- A file without any rows is `EMPTY_FILE` only if the update succeeded and the file is not newer
+  than the job start. A newer one waits for the next run: the pipeline may not have seen it. After
+  a failed update such a file gets no row.
+- **Unresolved:** a logged file that has no rows now (a `MISMATCH`, for example during a full
+  refresh) keeps its row, and the task fails. If its rows never come back, someone has to clear
+  the row (runbook, stage 9).
+- Files outside the source folders, and names that start with `_` or `.`, are skipped. That Auto
+  Loader skips the same names was not checked.
+- The first run of the job logs all earlier files under its own run id.
 
 **File-level problems** are detected here too. A file is marked `REJECTED` only for a file-level
-defect: **empty file** (no bronze rows, so the check must start from the files in the Volume),
+defect: **empty file** (no rows, so the check must start from the files in the Volume),
 **missing required column**, or **schema drift** (`data_model.md` §5.1). Bad rows are always
 quarantined one by one; their number or share never rejects a file.
+
+**Schema drift** means that more than 5 % of the bronze rows of a file have `_rescued_data`:
+`rows with rescued data / rows_bronze > 0.05`. It measures how far a file is from its schema, not
+how many bad rows it has. It is covered by local tests with hand-filled `_rescued_data` and is
+**unverified on `dev`**: which CSV, JSON or XML changes fill that column is not known (a missing
+CSV column does not, section 5).
 
 `reconcile` does not modify business tables, so `REJECTED` records and reports a bad file but does not
 remove rows that already passed the row rules.
 
 **Missing columns** are not detected on their own. Bronze reads an absent column as `NULL`, so every
 row of such a file is quarantined (`NULL_KEY` for a key column, `NULL_REQUIRED` for another
-required one). Stage 8 marks a file `REJECTED` (`MISSING_COLUMN`) when, for one column `<col>`,
+required one). `reconcile` marks a file `REJECTED` (`MISSING_COLUMN`) when, for one column `<col>`,
 **100 %** of its rows have `NULL_KEY:<col>` or `NULL_REQUIRED:<col>` as an entry of
 `reason_detail`. It reads `reason_detail`, not `reason_code`, so another defect in a row cannot hide
 the missing column. This is a file-level defect, not a row-share threshold: below 100 % nothing is
@@ -417,6 +496,56 @@ rejected. Limits:
 - a missing **optional** column is not detected: its values are simply `NULL`;
 - a file whose rows all leave the same required column empty is rejected too, for example a one-row
   file with one blank value. The two cases look the same in bronze.
+
+### Expectation metrics
+
+`reconcile` reads `event_log('<pipeline_id>')`, which only the
+[owner or run-as user](https://docs.databricks.com/aws/en/sql/language-manual/functions/event_log)
+may read ([event_log.py](../src/procurement/ops/event_log.py)).
+
+- The job has no reference to the update that its pipeline task started, so it takes **every
+  update created since the job started**. That includes retries, and would include a manual
+  update in that time, so each row stores `update_id`.
+- A dataset that an update did not refresh has no metrics. No row is written for it, and a run
+  without any metrics is not an error. The counts never decide whether a run passes.
+- Databricks delivers event log entries on a best-effort basis.
+- A query that fails does fail the task, after `ingestion_log` has been written.
+
+### Checked on `dev` (2026-11-28)
+
+`landing` is a **managed** Volume; the file arrival trigger works on it without file events. In
+about 5 minutes after the trigger was first deployed, the files already there started no run.
+
+| Input | Started by | Files in this run | Result |
+|---|---|---|---|
+| delta 4, job with the pipeline task only | trigger | not reconciled yet | succeeded |
+| no new files (first full job) | by hand | 37 earlier files: 17 `LOADED`, 20 `PARTIAL` | succeeded |
+| delta 5 | trigger | 2 `LOADED`, 5 `PARTIAL` | succeeded |
+| delta 6 + `missing_column` | trigger | 2 `LOADED`, 5 `PARTIAL`, 1 `REJECTED` `MISSING_COLUMN` (5 rows, all quarantined) | **failed** |
+| delta 7 + `empty` | trigger | 3 `LOADED`, 5 `PARTIAL`, 1 `REJECTED` `EMPTY_FILE` | **failed** |
+| delta 8 | trigger | 2 `LOADED`, 5 `PARTIAL` | succeeded |
+
+- Each delta started exactly one run: delta 4 about 66 s after its last file, deltas 5–8 between
+  79 and 107 s after the `generate_data` command had returned.
+- In the failed runs `reconcile` failed, `notify_on_failure` ran and failed, and the run was
+  `FAILED`. In the successful runs `notify_on_failure` was `EXCLUDED` and the run `SUCCESS`.
+  Every task that ran did so once, with one pipeline update per run.
+- **Both failed runs sent their email** on Free Edition: the recipient received one for each, at
+  about 12:19 and 12:27 UTC, the times at which the runs of deltas 6 and 7 ended.
+- The rejected files of deltas 6 and 7 did not fail the run of delta 8.
+- These runs had the trigger unpaused. It has been paused by default on `dev` since then.
+- `event_log()` works from the serverless job task. The run without new files stored 3 metric
+  rows, the runs of deltas 5–8 between 112 and 124.
+- Delta 5 and delta 7 each sent a stale `supplier` record that an earlier delta had sent, as an
+  exact copy. It added no second version
+  ([query 3](../tests/integration/stage5_scd2_checks.sql)).
+- All checks of stages 4–8 and the package check were OK on day 0 to delta 8
+  ([stage 8](../tests/integration/stage8_job_ops_checks.sql)).
+- Runs with the pipeline task only took 203 s (one run), runs of the full job 248–312 s.
+
+**Not verified:** files that arrive while a run is active (including their deferral by
+`reconcile`); `SCHEMA_DRIFT`; a failed pipeline update and a `MISMATCH`, which are covered by
+local tests only.
 
 ### Package record and check
 
@@ -468,8 +597,9 @@ Checked on `dev` (2026-11-28) with two builds of one commit, both with uncommitt
 - Re-running does not re-read files — Auto Loader state is kept by the pipeline.
 - AUTO CDC with `SEQUENCE BY` makes re-applied or out-of-order records safe.
 - Full rebuild = pipeline **full refresh** (documented runbook step), optionally per table.
-- Job `max_concurrent_runs: 1` — a second trigger waits instead of overlapping
-  (the original integration had no working concurrency guard).
+- Job `max_concurrent_runs: 1` with queueing on — a run that cannot start yet waits instead of
+  overlapping or being skipped (the original integration had no working concurrency guard). What
+  a file arrival during a run does is not documented and was not tested.
 
 ## 8. Free Edition constraints
 
@@ -478,7 +608,7 @@ Checked on `dev` (2026-11-28) with two builds of one commit, both with uncommitt
 | Serverless only | serverless pipeline + serverless job tasks; no cluster config |
 | ≤ 5 concurrent job tasks | job has 3 tasks; parallelism lives inside the pipeline |
 | One active pipeline per type | exactly one pipeline holds all layers |
-| Limited outbound internet | generator uses the stdlib + pyarrow only; no downloads at runtime |
+| Limited outbound internet | generator uses the stdlib + pyarrow only; no downloads at runtime; no task sends mail, the job's own failure notification does (delivered on `dev`, 2026-11-28) |
 | Fair-usage quota | demo-sized volumes (data_model.md), `small` scale for tests |
 | Single workspace | dev/prod via bundle targets + schema prefix |
 

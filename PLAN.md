@@ -69,8 +69,13 @@ wd-procurement-lakehouse/
 │   ├── ops/
 │   │   ├── setup.py              # DDL: catalog, schemas, Volumes, ops tables
 │   │   ├── deployed_package.py   # expected hash, from the wheel of the deployed pipeline
-│   │   ├── reconcile.py          # per-file reconciliation, ingestion_log, run_log
-│   │   └── event_log.py          # expectation metrics from the pipeline event log
+│   │   ├── reconcile.py          # reconcile task: counts, ingestion_log, run_log
+│   │   ├── reconcile_rules.py    # which files, which status (pure Python, unit-tested)
+│   │   ├── reconcile_queries.py  # per-file counting SQL
+│   │   ├── event_log.py          # expectation metrics from the pipeline event log
+│   │   ├── notify.py             # notify_on_failure task
+│   │   ├── merge.py              # MERGE statements of the ops tables
+│   │   └── run_log.py            # run_log rows
 │   ├── generator/                # synthetic data: day0 + delta, bad rows, manifest
 │   └── scd2_manual.py            # optional bonus (stage 10)
 ├── jobs/                         # thin entry points for Python tasks
@@ -102,7 +107,7 @@ Each stage = one PR (or a few small ones). **DoD** = definition of done.
 | 7 | Pipeline: gold | 3 materialized views incl. point-in-time join | integration test: known supplier payment-terms change reflected correctly in `fct_spend` |
 | 7a | Package freshness (before stage 8) | fix the stale package on `dev`, so that a normal `bundle run` uses the deployed code. Reproduced: warm development compute kept running the package of its first update, also after a new wheel version and file name; how Databricks does this internally is not known ([architecture.md §3](docs/architecture.md#3-unity-catalog-layout)). Add a guard: the pipeline records the package build (content hash, git sha; table property or column), and a SQL check compares it with the deployed one. The recorded value must come from inside the installed package: one read from bundle configuration or workspace files would look current while old code runs. It must also differ between two deploys of the same commit with different uncommitted changes | after a change to the package code, deploy + a normal update started shortly after a previous one runs the new code; the SQL check is OK then, and not OK when the recorded value differs from the deployed one |
 | 8 | Job & ops | job `procurement_ingest`: file arrival trigger → `ingest_pipeline` → `reconcile` (`ALL_DONE`) → `notify_on_failure` (`AT_LEAST_ONE_FAILED`); `max_concurrent_runs: 1`; ops tables + event-log metrics; files rejected only for file-level defects (no row-share threshold) | generate delta → job starts by itself → all layers updated → `ingestion_log` rows reconcile (`rows_bronze = rows_silver_clean + rows_quarantined`); a broken file makes `reconcile` fail and notify run |
-| 9 | CD & polish | `cd.yml`: deploy `prod` on merge to `main` + smoke run; README with both diagrams + demo script; `runbook.md` | merge to main deploys and passes smoke run; README explains the project in < 2 min |
+| 9 | CD & polish | `cd.yml`: deploy `prod` on merge to `main` + smoke run; README with both diagrams + demo script; `runbook.md`, including how to clear an `ingestion_log` row that stays an unresolved `MISMATCH` | merge to main deploys and passes smoke run; README explains the project in < 2 min |
 | 10 | *Bonus*: manual SCD-2 | `scd2_manual.py` (hash + MERGE) for `supplier`, unit tests, comparison section in README | same input → same versions as AUTO CDC output |
 
 **Possible later work** (not planned in any stage):
@@ -140,6 +145,6 @@ manifest to test against.
 | 6 Pipeline: facts | ✅ done; on `dev` after delta 3, `purchase_order` has 515 rows with 1564 lines, `supplier_invoice` 412 and `invoice_payment` 362; quarantine matches the manifests, the stale PO and invoice of delta 3 were ignored in a later update than their current versions, and all [checks](tests/integration/stage6_facts_checks.sql) and the stage 5 checks are OK. Warm development compute kept an old wheel; fixed in stage 7a |
 | 7 Pipeline: gold | ✅ done; on `dev` after delta 3, `fct_spend` has 412 invoices: the 20 of `SUP-00019` from before its delta 2 change keep `NET15`, `INV-0000411` has `NET30`, and all [checks](tests/integration/stage7_gold_checks.sql) and the stage 5 and 6 checks are OK. The views were recomputed completely or not at all, never incrementally. The time zone guard runs only when `fct_spend` is refreshed ([architecture.md §5](docs/architecture.md#5-layers-inside-the-pipeline)) |
 | 7a Package freshness | ✅ done; on `dev` pipeline development mode is off, and each of two consecutive deploys ran its new code, on new compute, in an update of 148–158 s (103–114 s on warm compute). The [package check](tests/integration/stage7a_package_checks.sql) was OK after a deploy and update, NOT OK after a deploy without an update, and OK after the next one; the stage 5–7 checks are OK ([how it works](docs/architecture.md#package-record-and-check)) |
-| 8 Job & ops | ⬜ |
+| 8 Job & ops | ✅ done; on `dev` the file arrival trigger on the managed `landing` Volume started deltas 4–8 by itself; the full job reconciled 68 files, failed with `notify_on_failure` on a missing-column file (delta 6) and an empty file (delta 7), and succeeded again on delta 8; the [stage 8 checks](tests/integration/stage8_job_ops_checks.sql) and those of stages 4–7a are OK. Both failed runs sent their email. The trigger is now paused on `dev` by default; `SCHEMA_DRIFT` is tested locally only ([results](docs/architecture.md#checked-on-dev-2026-11-28)) |
 | 9 CD & polish | ⬜ |
 | 10 Bonus: manual SCD-2 | ⬜ |

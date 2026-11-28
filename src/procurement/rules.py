@@ -201,7 +201,7 @@ def quarantine_filter(checks: Sequence[Check]) -> str:
     return f"NOT ({all_pass})"
 
 
-def _sql_string(text: str) -> str:
+def sql_string(text: str) -> str:
     """A Spark SQL string literal."""
     escaped = text.replace("\\", "\\\\").replace("'", "\\'")
     return f"'{escaped}'"
@@ -210,7 +210,7 @@ def _sql_string(text: str) -> str:
 def reason_code_expression(checks: Sequence[Check]) -> str:
     """Code of the first failing check."""
     branches = " ".join(
-        f"WHEN NOT ({check.passes}) THEN {_sql_string(check.reason_code)}" for check in checks
+        f"WHEN NOT ({check.passes}) THEN {sql_string(check.reason_code)}" for check in checks
     )
     return f"CASE {branches} END"
 
@@ -223,6 +223,6 @@ def reason_detail_expression(checks: Sequence[Check]) -> str:
     """
     # concat_ws leaves out the NULLs, which are the checks that passed.
     entries = ", ".join(
-        f"CASE WHEN NOT ({check.passes}) THEN {_sql_string(check.detail)} END" for check in checks
+        f"CASE WHEN NOT ({check.passes}) THEN {sql_string(check.detail)} END" for check in checks
     )
-    return f"concat_ws({_sql_string(DETAIL_SEPARATOR)}, {entries})"
+    return f"concat_ws({sql_string(DETAIL_SEPARATOR)}, {entries})"

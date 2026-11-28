@@ -62,6 +62,7 @@ def test_objects_are_created_in_dependency_order(prefix):
         ("VOLUME", f"{ops}.manifests"),
         ("TABLE", f"{ops}.run_log"),
         ("TABLE", f"{ops}.ingestion_log"),
+        ("TABLE", f"{ops}.expectation_metrics"),
     ]
 
 
@@ -86,6 +87,19 @@ def test_ingestion_log_columns():
         ("rows_quarantined", "BIGINT"),
         ("rows_deduped", "BIGINT"),
         ("status", "STRING"),
+        ("reject_reason", "STRING"),
+    ]
+
+
+def test_expectation_metrics_columns():
+    assert table_columns(setup_statements("procurement", "dev_"), "expectation_metrics") == [
+        ("job_run_id", "BIGINT"),
+        ("update_id", "STRING"),
+        ("flow", "STRING"),
+        ("dataset", "STRING"),
+        ("expectation", "STRING"),
+        ("passed_records", "BIGINT"),
+        ("failed_records", "BIGINT"),
     ]
 
 

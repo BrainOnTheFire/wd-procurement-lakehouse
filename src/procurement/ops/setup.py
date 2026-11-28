@@ -29,6 +29,17 @@ OPS_TABLES = {
         ("rows_quarantined", "BIGINT"),
         ("rows_deduped", "BIGINT"),
         ("status", "STRING"),
+        # Added in stage 8. Last, where ALTER TABLE ADD COLUMNS puts it in an older table.
+        ("reject_reason", "STRING"),
+    ),
+    "expectation_metrics": (
+        ("job_run_id", "BIGINT"),
+        ("update_id", "STRING"),
+        ("flow", "STRING"),
+        ("dataset", "STRING"),
+        ("expectation", "STRING"),
+        ("passed_records", "BIGINT"),
+        ("failed_records", "BIGINT"),
     ),
 }
 

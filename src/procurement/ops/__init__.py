@@ -1,1 +1,1 @@
-"""Operational code: Unity Catalog setup; run bookkeeping arrives in stage 8."""
+"""Operational code: Unity Catalog setup, the package check and the tasks of the ingest job."""

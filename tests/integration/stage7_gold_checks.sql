@@ -173,8 +173,9 @@ GROUP BY l.last_day
 ORDER BY what DESC;
 
 -- 3. Every planted payment-terms change of the manifests: the invoices dated within the
---    version that ends at the change have the old terms, those within the version that starts
---    there have the new ones. A change takes effect on its UTC day.
+--    version that covered the previous record have the old terms, those within the version that
+--    starts at the change have the new ones. A change takes effect on its UTC day. A stale
+--    record that a later delta filed just before a change ends the old version earlier.
 --    Expected: 1 row per delta, all OK, each with invoices before the change. After delta 3
 --    only the change of delta 2 has invoices after it.
 WITH manifests AS (
@@ -192,6 +193,7 @@ changes AS (
     CAST(entry.record['updated_at'] AS TIMESTAMP) AS changed_at,
     -- The manifest writes UTC, so its first ten characters are the UTC day.
     CAST(left(entry.record['updated_at'], 10) AS DATE) AS change_day,
+    CAST(entry.previous_record['updated_at'] AS TIMESTAMP) AS previous_at,
     entry.previous_record['payment_terms_code'] AS old_terms,
     entry.record['payment_terms_code'] AS new_terms
   FROM manifests
@@ -204,18 +206,20 @@ versions AS (
   FROM procurement.dev_silver.supplier
 ),
 sides AS (
-  SELECT c.*, old.start_day AS old_from, new.end_day AS new_until,
+  SELECT c.*, old.start_day AS old_from, least(old.end_day, c.change_day) AS old_until,
+    new.end_day AS new_until,
     old.supplier_id IS NOT NULL AND new.supplier_id IS NOT NULL AS both_versions
   FROM changes AS c
   LEFT JOIN versions AS old
-    ON old.supplier_id = c.supplier_id AND old.__END_AT = c.changed_at
+    ON old.supplier_id = c.supplier_id AND old.__START_AT <= c.previous_at
+      AND c.previous_at < old.__END_AT AND old.__END_AT <= c.changed_at
   LEFT JOIN versions AS new
     ON new.supplier_id = c.supplier_id AND new.__START_AT = c.changed_at
 ),
 measured AS (
   SELECT s.run, s.supplier_id, s.change_day, s.old_terms, s.new_terms, s.both_versions,
-    count_if(f.invoice_date >= s.old_from AND f.invoice_date < s.change_day) AS before_rows,
-    count_if(f.invoice_date >= s.old_from AND f.invoice_date < s.change_day
+    count_if(f.invoice_date >= s.old_from AND f.invoice_date < s.old_until) AS before_rows,
+    count_if(f.invoice_date >= s.old_from AND f.invoice_date < s.old_until
       AND NOT (f.payment_terms_code <=> s.old_terms)) AS wrong_before,
     count_if(f.invoice_date >= s.change_day
       AND (s.new_until IS NULL OR f.invoice_date < s.new_until)) AS after_rows,

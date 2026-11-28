@@ -4,7 +4,7 @@
 --
 -- Data: scale small, seed 42, after day0 + delta 1 (+ delta 2, + delta 3) have gone through the
 -- pipeline. Expected values come from the manifests and from the clean tables, except in
--- queries 7, 9 and 10.
+-- queries 7 and 10.
 -- Every manifest in the Volume must belong to a run that the pipeline has loaded; query 1
 -- shows whether that is so.
 -- To prove that stale records are ignored across pipeline updates, load a later delta in an
@@ -488,34 +488,42 @@ SELECT *, CASE WHEN violations = 0 THEN 'OK' ELSE 'CHECK' END AS result
 FROM violations
 ORDER BY rule;
 
--- 9. Total row counts. The last delta is taken from the manifests in the Volume. The rows of
---    purchase_order_line count lines: in bronze, clean and quarantine they are inside arrays.
+-- 9. Total row counts, after any number of deltas. Bronze and quarantine totals come from all
+--    manifests, clean is what is left, and silver has one row per key of clean. The rows of
+--    purchase_order_line count lines, which are inside arrays. A manifest holds the lines of
+--    its rejected orders but no number of all lines, so bronze lines are not predicted.
+--    Weaker than fixed totals: the silver counts are recalculated from clean.
 --    Expected: 4 rows, all OK.
-WITH loaded AS (
-  SELECT max(day) AS last_day
+WITH manifests AS (
+  SELECT files, rejections
   FROM read_files(
     '/Volumes/procurement/dev_ops/manifests/*/expected_rejections.json',
     format => 'json',
     multiLine => true,
-    schema => 'day INT'
+    schema => 'files ARRAY<STRUCT<source: STRING, records: INT>>,
+      rejections ARRAY<STRUCT<source: STRING, expected_outcome: STRING,
+      record: STRUCT<lines: ARRAY<STRUCT<line_no: STRING>>>>>'
   )
 ),
-expected AS (
-  SELECT t.* FROM VALUES
-    (1, 'purchase_order', 528, 522, 6, 505),
-    (1, 'purchase_order_line', 1598, 1579, 19, 1530),
-    (1, 'supplier_invoice', 420, 414, 6, 404),
-    (1, 'invoice_payment', 358, 355, 3, 354),
-    (2, 'purchase_order', 556, 544, 12, 510),
-    (2, 'purchase_order_line', 1682, 1646, 36, 1547),
-    (2, 'supplier_invoice', 440, 428, 12, 408),
-    (2, 'invoice_payment', 366, 360, 6, 358),
-    (3, 'purchase_order', 584, 566, 18, 515),
-    (3, 'purchase_order_line', 1765, 1708, 57, 1564),
-    (3, 'supplier_invoice', 460, 442, 18, 412),
-    (3, 'invoice_payment', 374, 365, 9, 362)
-    AS t(day, source, bronze_rows, clean_rows, quarantined_rows, silver_rows)
-  JOIN loaded ON t.day = loaded.last_day
+sent AS (
+  SELECT entry.source AS source, sum(entry.records) AS records
+  FROM (SELECT explode(files) AS entry FROM manifests)
+  GROUP BY ALL
+),
+rejected AS (
+  SELECT entry.source AS source, count(*) AS records,
+    -- greatest: the size of a missing array is -1 or NULL.
+    sum(greatest(size(entry.record.lines), 0)) AS line_rows
+  FROM (SELECT explode(rejections) AS entry FROM manifests)
+  WHERE entry.expected_outcome = 'QUARANTINED'
+  GROUP BY ALL
+),
+clean_lines AS (
+  SELECT po_id, line.line_no AS line_no
+  FROM (
+    SELECT po_id, explode(lines) AS line
+    FROM procurement.dev_silver.silver_purchase_order_clean
+  )
 ),
 actual AS (
   SELECT 'purchase_order' AS source,
@@ -523,30 +531,50 @@ actual AS (
     (SELECT count(*) FROM procurement.dev_silver.silver_purchase_order_clean) AS clean_rows,
     (SELECT count(*) FROM procurement.dev_silver.quarantine_purchase_order)
       AS quarantined_rows,
-    (SELECT count(*) FROM procurement.dev_silver.purchase_order) AS silver_rows
+    (SELECT count(*) FROM procurement.dev_silver.purchase_order) AS silver_rows,
+    (SELECT count(DISTINCT po_id) FROM procurement.dev_silver.silver_purchase_order_clean)
+      AS clean_keys
   UNION ALL
   SELECT 'purchase_order_line',
     (SELECT sum(size(lines)) FROM procurement.dev_bronze.bronze_purchase_order),
-    (SELECT sum(size(lines)) FROM procurement.dev_silver.silver_purchase_order_clean),
+    (SELECT count(*) FROM clean_lines),
     (SELECT sum(size(lines)) FROM procurement.dev_silver.quarantine_purchase_order),
-    (SELECT count(*) FROM procurement.dev_silver.purchase_order_line)
+    (SELECT count(*) FROM procurement.dev_silver.purchase_order_line),
+    (SELECT count(DISTINCT po_id, line_no) FROM clean_lines)
   UNION ALL
   SELECT 'supplier_invoice',
     (SELECT count(*) FROM procurement.dev_bronze.bronze_supplier_invoice),
     (SELECT count(*) FROM procurement.dev_silver.silver_supplier_invoice_clean),
     (SELECT count(*) FROM procurement.dev_silver.quarantine_supplier_invoice),
-    (SELECT count(*) FROM procurement.dev_silver.supplier_invoice)
+    (SELECT count(*) FROM procurement.dev_silver.supplier_invoice),
+    (SELECT count(DISTINCT invoice_id)
+      FROM procurement.dev_silver.silver_supplier_invoice_clean)
   UNION ALL
   SELECT 'invoice_payment',
     (SELECT count(*) FROM procurement.dev_bronze.bronze_invoice_payment),
     (SELECT count(*) FROM procurement.dev_silver.silver_invoice_payment_clean),
     (SELECT count(*) FROM procurement.dev_silver.quarantine_invoice_payment),
-    (SELECT count(*) FROM procurement.dev_silver.invoice_payment)
+    (SELECT count(*) FROM procurement.dev_silver.invoice_payment),
+    (SELECT count(DISTINCT payment_id)
+      FROM procurement.dev_silver.silver_invoice_payment_clean)
+),
+expected AS (
+  SELECT s.source, s.records AS bronze_rows, r.records AS quarantined_rows
+  FROM sent AS s
+  LEFT JOIN rejected AS r ON r.source = s.source
+  WHERE s.source IN ('purchase_order', 'supplier_invoice', 'invoice_payment')
+  UNION ALL
+  SELECT 'purchase_order_line', NULL, line_rows
+  FROM rejected
+  WHERE source = 'purchase_order'
 )
-SELECT source, a.bronze_rows, a.clean_rows, a.quarantined_rows, a.silver_rows,
+SELECT source, e.bronze_rows AS expected_bronze, a.bronze_rows, a.clean_rows,
+  e.quarantined_rows AS expected_quarantined, a.quarantined_rows, a.clean_keys, a.silver_rows,
   CASE
-    WHEN a.bronze_rows = e.bronze_rows AND a.clean_rows = e.clean_rows
-      AND a.quarantined_rows = e.quarantined_rows AND a.silver_rows = e.silver_rows THEN 'OK'
+    WHEN (e.bronze_rows IS NULL OR a.bronze_rows = e.bronze_rows)
+      AND a.quarantined_rows = e.quarantined_rows
+      AND a.bronze_rows = a.clean_rows + a.quarantined_rows
+      AND a.silver_rows = a.clean_keys AND a.silver_rows > 0 THEN 'OK'
     ELSE 'CHECK'
   END AS result
 FROM expected AS e

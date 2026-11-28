@@ -9,24 +9,30 @@
 -- whether that is so.
 
 -- 1. Per file of the four dimensions: the manifest's records = bronze = clean + quarantine,
---    and the quarantined rows are as many as the manifest's QUARANTINED entries.
+--    and the quarantined rows are as many as the manifest's QUARANTINED entries. All rows of a
+--    bad file with the outcome QUARANTINED (`missing_column`) are quarantined; an empty bad
+--    file has no rows anywhere.
 --    Expected: 7 rows after delta 1, 11 after delta 2, 13 after delta 3, all OK. Only supplier
---    delta files have quarantined rows (3 each).
+--    delta files have quarantined rows (3 each, and every row of a bad file).
 WITH manifests AS (
-  SELECT files, rejections
+  SELECT files, rejections, bad_files
   FROM read_files(
     '/Volumes/procurement/dev_ops/manifests/*/expected_rejections.json',
     format => 'json',
     multiLine => true,
     schema => 'files ARRAY<STRUCT<source: STRING, file: STRING, records: INT>>,
-      rejections ARRAY<STRUCT<file: STRING, expected_outcome: STRING>>'
+      rejections ARRAY<STRUCT<file: STRING, expected_outcome: STRING>>,
+      bad_files ARRAY<STRUCT<file: STRING, expected_outcome: STRING, row_count: INT>>'
   )
 ),
 expected AS (
   SELECT entry.source AS source, entry.file AS file, entry.records AS records,
     size(filter(rejections,
-      r -> r.file = entry.file AND r.expected_outcome = 'QUARANTINED')) AS expected_quarantined
-  FROM (SELECT explode(files) AS entry, rejections FROM manifests)
+      r -> r.file = entry.file AND r.expected_outcome = 'QUARANTINED'))
+      + aggregate(
+        filter(bad_files, b -> b.file = entry.file AND b.expected_outcome = 'QUARANTINED'),
+        0, (total, b) -> total + b.row_count) AS expected_quarantined
+  FROM (SELECT explode(files) AS entry, rejections, bad_files FROM manifests)
   WHERE entry.source IN ('location', 'spend_category', 'supplier', 'cost_center')
 ),
 counted AS (
@@ -72,6 +78,7 @@ SELECT coalesce(e.source, a.source) AS source, coalesce(e.file, a.file) AS file,
   e.records AS manifest_records, a.bronze_rows, a.clean_rows, e.expected_quarantined,
   a.quarantined_rows,
   CASE
+    WHEN e.records = 0 AND a.file IS NULL THEN 'OK'
     WHEN a.bronze_rows = e.records AND a.bronze_rows = a.clean_rows + a.quarantined_rows
       AND a.quarantined_rows = e.expected_quarantined THEN 'OK'
     ELSE 'CHECK'
@@ -82,13 +89,17 @@ ORDER BY source, file;
 
 -- 2. The planted supplier changes (manifest expected_changes).
 --    Expected: 3 rows per delta, all OK.
---    NEW_VERSION: a current version with the new payment terms starts at the new updated_at,
---      and the version that ends there has the old terms.
+--    Later deltas may change the same supplier again, so no version has to be current still.
+--    NEW_VERSION: a version with the new payment terms starts at the new updated_at, and the
+--      version that covered the previous updated_at has the old terms and ends by then. (It
+--      ends earlier if a later delta filed a stale record just before the change.)
 --    NO_NEW_VERSION (only contact_email changed): no version starts at the new updated_at, and
---      the version that covers that time has the new email. From delta 2 on, the delta-1 email
---      change of SUP-00019 is on a closed version.
+--      the version that covers that time has taken the record: it has the new email, or the
+--      values of a still newer record. From delta 2 on, the delta-1 email change of SUP-00019
+--      is on a closed version.
 --    CURRENT_VERSION_UNCHANGED (stale record): a history version runs from its updated_at to
---      the previous one, and the current version still has the previous values.
+--      the previous one, and the version that covers the previous updated_at is not replaced:
+--      it has the previous values, or those of a still newer record.
 WITH manifests AS (
   SELECT run, explode(expected_changes) AS entry
   FROM read_files(
@@ -129,28 +140,33 @@ measured AS (
   SELECT c.run, c.supplier_id, c.change_type, c.expected_effect, c.changed_at, c.previous_at,
     count(v.supplier_id) AS versions,
     count_if(v.__START_AT = c.changed_at) AS starting_at_change,
-    count_if(v.__START_AT = c.changed_at AND v.__END_AT IS NULL
-      AND v.payment_terms_code = c.new_terms) AS new_current,
-    count_if(v.__END_AT = c.changed_at AND v.payment_terms_code = c.old_terms) AS old_closed,
+    count_if(v.__START_AT = c.changed_at AND v.payment_terms_code = c.new_terms)
+      AS new_version,
+    count_if(v.__START_AT <= c.previous_at AND c.previous_at < v.__END_AT
+      AND v.__END_AT <= c.changed_at AND v.payment_terms_code = c.old_terms) AS old_closed,
     count_if(v.__START_AT < c.changed_at
       AND (v.__END_AT IS NULL OR c.changed_at < v.__END_AT)
-      AND v.contact_email = c.new_email) AS covering_with_new_email,
+      AND (v.updated_at > c.changed_at
+        OR (v.updated_at = c.changed_at AND v.contact_email = c.new_email)))
+      AS covering_applied,
     count_if(v.__START_AT = c.changed_at AND v.__END_AT = c.previous_at
       AND v.status = c.record_status) AS stale_in_history,
-    count_if(v.__END_AT IS NULL AND v.__START_AT = c.previous_at
-      AND v.updated_at = c.previous_at
-      AND v.current_values = c.previous_values) AS current_unchanged
+    count_if(v.__START_AT <= c.previous_at
+      AND (v.__END_AT IS NULL OR c.previous_at < v.__END_AT)
+      AND (v.updated_at > c.previous_at
+        OR (v.updated_at = c.previous_at AND v.current_values = c.previous_values)))
+      AS previous_kept
   FROM changes AS c
   LEFT JOIN versions AS v ON v.supplier_id = c.supplier_id
   GROUP BY ALL
 )
 SELECT *,
   CASE
-    WHEN expected_effect = 'NEW_VERSION' AND new_current = 1 AND old_closed = 1 THEN 'OK'
+    WHEN expected_effect = 'NEW_VERSION' AND new_version = 1 AND old_closed = 1 THEN 'OK'
     WHEN expected_effect = 'NO_NEW_VERSION' AND starting_at_change = 0
-      AND covering_with_new_email = 1 THEN 'OK'
+      AND covering_applied = 1 THEN 'OK'
     WHEN expected_effect = 'CURRENT_VERSION_UNCHANGED' AND stale_in_history = 1
-      AND current_unchanged = 1 THEN 'OK'
+      AND previous_kept = 1 THEN 'OK'
     ELSE 'CHECK'
   END AS result
 FROM measured
@@ -159,8 +175,9 @@ ORDER BY run, change_type;
 -- 3. Versions per key. Rows are listed for every key that has, or should have, more than one
 --    version, and for every key whose count is wrong.
 --    Expected number of versions:
---      supplier: 1 + the manifest changes of the key that add a version (NEW_VERSION and
---        CURRENT_VERSION_UNCHANGED). An email-only change adds none.
+--      supplier: 1 + the distinct updated_at of the manifest changes of the key that add a
+--        version (NEW_VERSION and CURRENT_VERSION_UNCHANGED). An email-only change adds none.
+--        A later delta can send the same stale record again: it adds nothing.
 --      the others: the distinct updated_at values of the key in silver_<source>_clean. Every
 --        change the generator makes to them touches a tracked column.
 --    Expected: all OK. supplier lists 2 keys after delta 1, 4 after delta 2 and 6 after
@@ -177,8 +194,9 @@ WITH manifests AS (
 ),
 added AS (
   SELECT entry.record['supplier_id'] AS key,
-    count_if(entry.expected_effect IN ('NEW_VERSION', 'CURRENT_VERSION_UNCHANGED'))
-      AS added_versions
+    count(DISTINCT CASE
+      WHEN entry.expected_effect IN ('NEW_VERSION', 'CURRENT_VERSION_UNCHANGED')
+      THEN entry.record['updated_at'] END) AS added_versions
   FROM manifests
   WHERE entry.source = 'supplier'
   GROUP BY ALL
@@ -286,8 +304,21 @@ ORDER BY e.source;
 -- 5. quarantine_supplier against the QUARANTINED entries of the delta manifests, matched on
 --    file and values as received. Expected: 3 rows per delta (NULL_KEY, BAD_TYPE, BAD_ENUM),
 --    all OK. A row that is only on one side shows as MISSING or UNEXPECTED.
---    The other three quarantine tables must be empty; query 1 checks that.
-WITH manifests AS (
+--    The rows of bad files have no entry of their own and are left out here: query 1 counts
+--    them. The other three quarantine tables must be empty; query 1 checks that.
+WITH bad AS (
+  SELECT entry.file AS file
+  FROM (
+    SELECT explode(bad_files) AS entry
+    FROM read_files(
+      '/Volumes/procurement/dev_ops/manifests/delta_*/expected_rejections.json',
+      format => 'json',
+      multiLine => true,
+      schema => 'bad_files ARRAY<STRUCT<file: STRING>>'
+    )
+  )
+),
+manifests AS (
   SELECT explode(rejections) AS entry
   FROM read_files(
     '/Volumes/procurement/dev_ops/manifests/delta_*/expected_rejections.json',
@@ -311,6 +342,7 @@ actual AS (
   SELECT regexp_extract(_source_file, '[^/]+/[^/]+$', 0) AS file, reason_code, reason_detail,
     supplier_id, status, contact_email, updated_at
   FROM procurement.dev_silver.quarantine_supplier
+  WHERE regexp_extract(_source_file, '[^/]+/[^/]+$', 0) NOT IN (SELECT file FROM bad)
 )
 SELECT coalesce(e.file, a.file) AS file, e.record_number,
   coalesce(e.supplier_id, a.supplier_id) AS supplier_id,
