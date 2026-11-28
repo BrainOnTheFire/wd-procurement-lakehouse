@@ -13,7 +13,12 @@ import pyspark
 import pytest
 
 from procurement.config import load_sources
-from procurement.pipeline.columns import columns_not_in_target, validation_expressions
+from procurement.pipeline.columns import (
+    columns_not_in_target,
+    exploded_line_expressions,
+    line_flag_expressions,
+    validation_expressions,
+)
 from procurement.rules import build_checks, expectations, quarantine_filter
 
 ROOT = Path(__file__).parents[3]
@@ -22,7 +27,8 @@ CONFIG = load_sources(SOURCES_PATH)
 SILVER = "test.silver"
 SCD1 = ("currency", "payment_terms", "exchange_rate")
 SCD2 = ("location", "spend_category", "supplier", "cost_center")
-ENABLED = SCD1 + SCD2
+FACTS = ("purchase_order", "supplier_invoice", "invoice_payment")
+ENABLED = SCD1 + SCD2 + FACTS
 SELF_REFERENCES = {
     "spend_category": ("parent_category_id", "category_id"),
     "cost_center": ("parent_cost_center_id", "cost_center_id"),
@@ -122,18 +128,66 @@ def pipeline():
 
 
 def test_only_the_sources_of_this_stage_get_silver_tables(pipeline):
-    assert list(pipeline.views) == [f"validation_{name}" for name in ENABLED]
+    views = [f"validation_{name}" for name in ENABLED]
+    views.insert(views.index("validation_purchase_order") + 1, "exploded_purchase_order_line")
+    assert list(pipeline.views) == views
+    # The lines have no clean or quarantine table of their own: they are checked with their PO.
     assert sorted(pipeline.tables) == sorted(
         f"{SILVER}.{table}"
         for name in ENABLED
         for table in (f"silver_{name}_clean", f"quarantine_{name}")
     )
-    assert pipeline.streaming_tables == [f"{SILVER}.{name}" for name in ENABLED]
+    targets = [f"{SILVER}.{name}" for name in ENABLED]
+    targets.insert(targets.index(f"{SILVER}.purchase_order") + 1, f"{SILVER}.purchase_order_line")
+    assert pipeline.streaming_tables == targets
+    assert list(pipeline.flows) == targets
+
+
+def test_the_lines_are_exploded_from_the_clean_purchase_orders_only(pipeline, referenced):
+    calls = pipeline.views["exploded_purchase_order_line"]().calls
+
+    explode, flatten = exploded_line_expressions(CONFIG["purchase_order"])
+    assert calls == [
+        ("readStream", f"{SILVER}.silver_purchase_order_clean"),
+        ("selectExpr", *explode),
+        ("selectExpr", *flatten),
+    ]
+    assert referenced == []
+
+
+def test_the_lines_are_loaded_by_auto_cdc_with_the_sequence_of_their_po(pipeline):
+    assert pipeline.flows[f"{SILVER}.purchase_order_line"] == {
+        "target": f"{SILVER}.purchase_order_line",
+        "source": "exploded_purchase_order_line",
+        "keys": ["po_id", "line_no"],
+        "sequence_by": "updated_at",
+        "stored_as_scd_type": 1,
+    }
+
+
+def test_line_references_are_cross_joined_before_the_line_flags(pipeline, referenced):
+    source = CONFIG["purchase_order"]
+
+    calls = pipeline.views["validation_purchase_order"]().calls
+
+    categories = referenced[-1]
+    assert categories.calls == [
+        ("read", f"{SILVER}.spend_category"),
+        ("where", "__END_AT IS NULL"),
+        ("selectExpr", "collect_set(`category_id`) AS `_ref_lines_spend_category_id`"),
+    ]
+    cross_join, flags, drop = calls[-3:]
+    assert cross_join == ("crossJoin", categories)
+    assert flags == ("selectExpr", "*", *line_flag_expressions(source))
+    assert drop == ("drop", "_ref_lines_spend_category_id")
 
 
 @pytest.mark.parametrize("name", ENABLED)
 def test_referenced_sources_have_silver_tables(name):
-    assert set(CONFIG[name].foreign_keys.values()) <= set(ENABLED)
+    lines = CONFIG[name].lines
+    line_targets = set(lines.foreign_keys.values()) if lines else set()
+
+    assert set(CONFIG[name].foreign_keys.values()) | line_targets <= set(ENABLED)
 
 
 @pytest.mark.parametrize("name", ENABLED)
@@ -182,6 +236,15 @@ def test_foreign_keys_are_joined_to_the_distinct_keys_of_the_silver_table(pipeli
     assert drop == ("drop", "_ref_currency_code")
 
 
+def test_a_lookup_in_an_scd2_table_reads_current_versions_only(pipeline, referenced):
+    pipeline.views["validation_supplier_invoice"]()
+
+    orders, supplier, currency = referenced
+    assert [call[0] for call in orders.calls] == ["read", "selectExpr", "distinct"]  # SCD-1
+    assert supplier.calls[:2] == [("read", f"{SILVER}.supplier"), ("where", "__END_AT IS NULL")]
+    assert [call[0] for call in currency.calls] == ["read", "selectExpr", "distinct"]
+
+
 @pytest.mark.parametrize("name", SELF_REFERENCES)
 def test_a_self_reference_reads_the_keys_of_its_bronze_table(pipeline, referenced, name):
     column, key = SELF_REFERENCES[name]
@@ -205,6 +268,9 @@ def test_silver_tables_do_not_depend_on_each_other_in_a_cycle(pipeline, referenc
 
     assert reads["supplier"] == {"spend_category", "payment_terms", "currency"}
     assert reads["cost_center"] == {"location"}
+    assert reads["purchase_order"] == {"supplier", "cost_center", "currency", "spend_category"}
+    assert reads["supplier_invoice"] == {"purchase_order", "supplier", "currency"}
+    assert reads["invoice_payment"] == {"supplier_invoice", "currency"}
     # static_order raises CycleError, also for a table that reads itself.
     assert set(TopologicalSorter(reads).static_order()) == set(ENABLED)
 
@@ -237,13 +303,21 @@ def test_dimensions_keep_history_of_the_tracked_columns(pipeline, name):
     }
 
 
-@pytest.mark.parametrize("name", SCD1)
-def test_silver_is_loaded_by_auto_cdc_from_clean(pipeline, name):
+@pytest.mark.parametrize(
+    ("name", "sequence_by"),
+    [
+        *((name, "_file_modification_time") for name in SCD1),
+        ("purchase_order", "updated_at"),
+        ("supplier_invoice", "updated_at"),
+        ("invoice_payment", "_file_modification_time"),
+    ],
+)
+def test_silver_is_loaded_by_auto_cdc_from_clean(pipeline, name, sequence_by):
     assert pipeline.flows[f"{SILVER}.{name}"] == {
         "target": f"{SILVER}.{name}",
         "source": f"{SILVER}.silver_{name}_clean",
         "keys": list(CONFIG[name].keys),
-        "sequence_by": "_file_modification_time",
+        "sequence_by": sequence_by,
         "stored_as_scd_type": 1,
         "except_column_list": columns_not_in_target(CONFIG[name]),
     }

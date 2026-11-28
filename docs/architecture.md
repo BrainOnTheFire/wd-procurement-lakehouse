@@ -104,8 +104,24 @@ that silver flattens:
 
 Bronze does not apply `rename`: it keeps the original names and nesting. The config loader uses it
 to validate column references; silver applies it (stage 4 onwards). A struct whose fields are all
-renamed has no silver column of its own, and fields inside an array cannot be renamed. Keys and
-references of purchase order lines are added to the config in stage 6.
+renamed has no silver column of its own, and fields inside an array cannot be renamed.
+
+**Lines.** A `lines` block turns an `ARRAY<STRUCT<...>>` column of a text source into a table of
+its own; so far only purchase orders have one. It names the array `column`, the silver `table`,
+the `keys` of a line within its record, and the lines' own `types`, `rules` and `foreign_keys`.
+`total` adds a header column that is the sum of a line column. Every line column is required.
+A line rule sees one line, called `line`:
+
+```yaml
+  lines:
+    column: lines
+    table: purchase_order_line
+    keys: [line_no]
+    types: {line_no: INT, quantity: "DECIMAL(12,2)", ...}
+    rules: {OUT_OF_RANGE: "line.quantity > 0 AND line.unit_price > 0"}
+    foreign_keys: {spend_category_id: spend_category}
+    total: {column: total_amount, of: line_amount, type: "DECIMAL(18,2)"}
+```
 
 **Quality settings.** `types` lists the text columns that silver casts (`INT`, `BIGINT`, `BOOLEAN`,
 `DATE`, `TIMESTAMP`, `DECIMAL(p,s)`); a column without an entry keeps its bronze type, and Parquet
@@ -151,8 +167,9 @@ changed. `try_cast` follows Spark's parsing, which also accepts some short forms
 row, keeps the values as read in a `_raw` struct, and left-joins the **distinct** keys of every
 referenced silver table into an `fk_ok_<column>` flag (→ reason `UNKNOWN_FK`; an empty reference
 passes and is left to the null checks). A reference of a source to itself is the exception (below).
-An SCD-2 table is not filtered on `__END_AT`: nothing is ever deleted, so every key in it has a
-current row. [rules.py](../src/procurement/rules.py) then builds the checks, which produce two
+A reference to an SCD-2 table reads its current versions only (`__END_AT IS NULL`). Nothing is ever
+deleted, so every key has a current version and the filter does not change the result; it states
+the intent and reads fewer rows. [rules.py](../src/procurement/rules.py) then builds the checks, which produce two
 outputs:
 - `silver_<source>_clean` — streaming table with `@dp.expect_all_or_drop(checks)`; only valid rows.
   An expectation can only use columns of its own table, so this table also holds `_raw` and the
@@ -174,6 +191,35 @@ Reading the referenced silver table also makes it an upstream dataset of the vie
 
 A row is checked once, when it is first processed. A row quarantined as `UNKNOWN_FK` stays there
 if the referenced record arrives later (PLAN.md, D4).
+
+**Invoices and rejected purchase orders:** `supplier_invoice.po_id` is checked against silver
+`purchase_order`, like every reference to another source. A purchase order that was only ever
+rejected is not there, so its invoices are quarantined as `UNKNOWN_FK`. The cost: **one bad PO
+line also keeps the valid invoices of that PO out of silver and gold, and they stay out when a
+corrected PO arrives later** (D4). The gain: every `po_id` in silver `supplier_invoice` has its
+PO. If an accepted PO gets a rejected update, silver keeps the last valid version and its invoices
+pass. The alternative, the distinct `po_id` of bronze (as for self-references), would keep such
+invoices but let them point to a PO that silver does not have; there is no cycle here that would
+force it. The generator never lets an invoice reference a rejected PO (checked through delta 30),
+so only a [local test](../tests/unit/test_rules_spark.py) covers this case.
+
+**Lines are checked before the explode.** Bronze has one row per purchase order, with its lines in
+an array, so the split above moves the header and all lines together, without any streaming
+aggregation or state:
+- `quarantine_purchase_order` has one row per rejected PO, with all lines nested as received.
+  There is no quarantine table for lines.
+- A line check needs a lambda over the array. The validation view computes each one into a boolean
+  flag column (`line_ok_<check>`, `fk_ok_lines_<column>`), and expectations and the quarantine
+  filter read only those flags: no expectation contains a lambda. The silver tables leave the
+  flags out.
+- A line is inside an array, so its foreign key cannot be joined. All current keys of the
+  referenced table are collected into one array (`collect_set`, one row) and cross joined to every
+  record. The row exists for an empty table too, so no record is lost. On `dev` (2026-11-28)
+  Lakeflow updated `spend_category` before the view that reads it this way.
+- Each check keeps its place in the order above; within a group the header comes before the lines.
+  Details look like `BAD_TYPE:lines.quantity` and `OUT_OF_RANGE (lines: <predicate>)`.
+- A PO without lines fails `NULL_REQUIRED:lines`. Two lines with one `line_no` fail
+  `RULE_VIOLATION`, because `AUTO CDC` could not choose between them.
 
 **Self-references:** `spend_category.parent_category_id` and `cost_center.parent_cost_center_id`
 reference their own source, so a join to the silver table would make the table depend on itself.
@@ -208,13 +254,22 @@ current version ([query 2](../tests/integration/stage5_scd2_checks.sql)).
 **Duplicates:** every silver table is loaded by `AUTO CDC`, so it is the only deduplication
 mechanism. An exact duplicate row is not a quality failure: it passes the rules, and `AUTO CDC`
 keeps one row per key (and version). Both copies carry the same sequence value. That this gives
-exactly one row was checked on `dev` (2026-11-27) for the SCD-1 flow of `exchange_rate`
-([query 2](../tests/integration/stage4_quality_checks.sql)) and the SCD-2 flow of `supplier`
-([query 6](../tests/integration/stage5_scd2_checks.sql)); the flows of stage 6 are to be verified
-when they are built.
+exactly one row was checked on `dev` for the SCD-1 flow of `exchange_rate` (2026-11-27,
+[query 2](../tests/integration/stage4_quality_checks.sql)), the SCD-2 flow of `supplier`
+(2026-11-27, [query 6](../tests/integration/stage5_scd2_checks.sql)) and the flows of the facts
+(2026-11-28, [queries 4 and 5](../tests/integration/stage6_facts_checks.sql)).
 
-Purchase orders: one bronze table → two silver flows (header, exploded lines). A PO with any invalid
-line is quarantined as a whole.
+**Out-of-order records (SCD-1):** a stale purchase order or invoice passes the checks and `AUTO
+CDC` ignores it, including the lines of a stale PO. Checked on `dev` (2026-11-28) with the delta 3
+records, which arrived in a later pipeline update than the versions they are older than
+([query 6](../tests/integration/stage6_facts_checks.sql)).
+
+**Purchase orders:** `silver_purchase_order_clean` feeds two flows: the header (without `lines`,
+with `total_amount`) and the temporary view `exploded_purchase_order_line`, which `AUTO CDC` loads
+into `purchase_order_line` with keys `(po_id, line_no)` and the `updated_at` of the PO. Both come
+from the same clean rows, so a PO and its lines are accepted together. `AUTO CDC` upserts lines
+and deletes none: a line that a newer version of the PO no longer has would stay in the table. The
+generator never removes lines.
 
 ### gold — materialized views
 - `fct_spend` — invoices joined to supplier / cost center **as of the business date**

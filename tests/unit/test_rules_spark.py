@@ -13,7 +13,11 @@ import pytest
 
 from procurement.config import SourceConfig, load_sources
 from procurement.pipeline.columns import (
+    exploded_line_expressions,
     fk_flag_expression,
+    line_flag_expressions,
+    line_reference_aliases,
+    line_reference_lookup,
     quarantine_expressions,
     reference_alias,
     reference_lookup,
@@ -57,20 +61,27 @@ def spark():
 
 def literal(value: str | tuple | None, data_type=None) -> str:
     """A bronze value in SQL. A tuple gives the fields of a STRUCT, in schema order."""
+    if isinstance(value, list):
+        items = ", ".join(literal(item, data_type.element) for item in value)
+        return f"array({items})"
     if isinstance(value, tuple):
         fields = ", ".join(
             f"'{field.name}', {literal(item)}"
             for field, item in zip(data_type.fields, value, strict=True)
         )
         return f"named_struct({fields})"
-    return "CAST(NULL AS STRING)" if value is None else f"'{value}'"
+    if value is None:  # a missing line is a NULL STRUCT, whose type array() finds itself
+        is_struct = data_type is not None and data_type.name == "STRUCT"
+        return "NULL" if is_struct else "CAST(NULL AS STRING)"
+    return f"'{value}'"
 
 
 def split(spark, source: SourceConfig, rows: dict, referenced: dict | None = None):
     """Run the quality split. `rows` maps a row id to its values in bronze column order.
 
-    `referenced` gives the known keys of each foreign key to another source. A reference of
-    the source to itself is looked up in `rows`, as the pipeline does in bronze.
+    `referenced` gives the known keys of each foreign key to another source, also of the
+    lines (by line column). A reference of the source to itself is looked up in `rows`, as the
+    pipeline does in bronze.
 
     Returns (ids in clean, {id: quarantine row}, the validation DataFrame).
     """
@@ -113,6 +124,20 @@ def split(spark, source: SourceConfig, rows: dict, referenced: dict | None = Non
         view = view.selectExpr(
             "*", f"{fk_flag_expression(column)} AS {fk_flag_column(column)}"
         ).drop(alias)
+    if source.lines:
+        for column in source.lines.foreign_keys:
+            _, aggregate, _ = line_reference_lookup(source, column, CONFIG, "unused")
+            # The aggregate of the pipeline, over the referenced table's key column.
+            key = CONFIG[source.lines.foreign_keys[column]].keys[0]
+            known = referenced[column]
+            values_of_key = ", ".join(f"({literal(value)})" for value in known) or "(NULL)"
+            table = f"SELECT * FROM VALUES {values_of_key} AS ref({key})"
+            if not known:
+                table += " WHERE false"
+            view = view.crossJoin(spark.sql(table).selectExpr(aggregate))
+        view = view.selectExpr("*", *line_flag_expressions(source))
+        for alias in line_reference_aliases(source):
+            view = view.drop(alias)
 
     checks = build_checks(source)
     # What expect_all_or_drop keeps: the rows for which every expectation is true.
@@ -307,6 +332,269 @@ def test_supplier_split_checks_status_and_three_references(spark):
             "UNKNOWN_FK:default_currency_code",
         ),
     }
+
+
+def test_supplier_invoice_split_reads_the_xml_names(spark):
+    # InvoiceId, PoId, SupplierId, InvoiceDate, DueDate, Currency, Amount, TaxAmount, Status,
+    # UpdatedAt
+    def invoice(
+        po="PO-0000001",
+        supplier="SUP-00001",
+        invoice_date="2026-01-10",
+        due="2026-02-09",
+        amount="370.00",
+        tax="0.00",
+        status="APPROVED",
+    ):
+        values = ("INV-0000001", po, supplier, invoice_date, due, "EUR", amount, tax, status)
+        return (*values, TIME)
+
+    rows = {
+        "good": invoice(),
+        "non_po": invoice(po=None),
+        "due_same_day": invoice(due="2026-01-10"),
+        "bad_date": invoice(invoice_date="2026-13-45"),
+        "bad_status": invoice(status="APPROVD"),
+        "negative_amount": invoice(amount="-370.00"),
+        "negative_tax": invoice(tax="-0.01"),
+        "due_before_invoice": invoice(due="2026-01-09"),
+        "unknown_supplier": invoice(supplier="SUP-99999"),
+    }
+    known = {"po_id": ["PO-0000001"], "supplier_id": ["SUP-00001"], "currency_code": ["EUR"]}
+
+    clean, quarantined, view = split(spark, CONFIG["supplier_invoice"], rows, known)
+
+    out_of_range = ("OUT_OF_RANGE", "OUT_OF_RANGE (amount > 0 AND tax_amount >= 0)")
+    assert clean == {"good", "non_po", "due_same_day"}
+    assert reasons(quarantined) == {
+        "bad_date": ("BAD_TYPE", "BAD_TYPE:invoice_date"),
+        "bad_status": (
+            "BAD_ENUM",
+            "BAD_ENUM (status IN ('RECEIVED','APPROVED','PAID','DISPUTED','VOID'))",
+        ),
+        "negative_amount": out_of_range,
+        "negative_tax": out_of_range,
+        "due_before_invoice": ("RULE_VIOLATION", "RULE_VIOLATION (due_date >= invoice_date)"),
+        "unknown_supplier": ("UNKNOWN_FK", "UNKNOWN_FK:supplier_id"),
+    }
+    types = dict(view.dtypes)
+    assert (types["due_date"], types["tax_amount"]) == ("date", "decimal(18,2)")
+    assert quarantined["bad_date"]["invoice_date"] == "2026-13-45"
+
+
+# line_no, spend_category_id, item_description, quantity, unit_price, line_amount. The JSON
+# reader gives numbers to STRING fields as their text, "200.0" for 200.0.
+def po_line(
+    line_no="1",
+    category="CAT-001",
+    description="Bearings",
+    quantity="200.0",
+    price="1.85",
+    amount="370.0",
+):
+    return (line_no, category, description, quantity, price, amount)
+
+
+def purchase_order(
+    lines=None,
+    po_id="PO-0000001",
+    supplier="SUP-00001",
+    order_date="2026-01-01",
+    status="APPROVED",
+):
+    # po_id, supplier_id, cost_center_id, order_date, currency_code, status, buyer_name,
+    # updated_at, lines
+    lines = [po_line()] if lines is None else lines
+    header = (po_id, supplier, "CC-100", order_date, "EUR", status, "J. Doe", TIME)
+    return (*header, lines)
+
+
+PO_REFERENCES = {
+    "supplier_id": ["SUP-00001"],
+    "cost_center_id": ["CC-100"],
+    "currency_code": ["EUR"],
+    "spend_category_id": ["CAT-001", "CAT-002"],
+}
+
+
+def explode_lines(spark, clean_ids, view):
+    """The line view of the pipeline, over the rows that passed."""
+    explode, flatten = exploded_line_expressions(CONFIG["purchase_order"])
+    clean = view.where(view["_source_file"].isin(sorted(clean_ids)))
+    return clean.selectExpr(*explode).selectExpr(*flatten)
+
+
+def test_one_bad_line_quarantines_the_whole_purchase_order(spark):
+    bad_lines = [po_line("1"), po_line("2", quantity="-1", amount="-1.85"), po_line("3")]
+    rows = {
+        "good": purchase_order([po_line("1"), po_line("2", category="CAT-002")]),
+        "one_bad_line": purchase_order(bad_lines, po_id="PO-0000002"),
+    }
+
+    clean, quarantined, view = split(spark, CONFIG["purchase_order"], rows, PO_REFERENCES)
+
+    assert clean == {"good"}
+    assert quarantined["one_bad_line"]["reason_code"] == "OUT_OF_RANGE"
+    # One quarantine row for the PO, with all of its lines as received.
+    assert [tuple(line) for line in quarantined["one_bad_line"]["lines"]] == bad_lines
+    lines = explode_lines(spark, clean, view).collect()
+    assert [(line["po_id"], line["line_no"]) for line in lines] == [
+        ("PO-0000001", 1),
+        ("PO-0000001", 2),
+    ]
+    assert lines[0].asDict().keys() == {
+        "po_id",
+        "line_no",
+        "spend_category_id",
+        "item_description",
+        "quantity",
+        "unit_price",
+        "line_amount",
+        "updated_at",
+        "_source_file",
+        "_ingested_at",
+    }
+
+
+def test_each_line_defect_has_its_reason(spark):
+    second = {
+        "null_line_no": po_line(None),
+        "bad_quantity": po_line("2", quantity="many"),
+        "bad_line_no": po_line("two"),
+        "blank_description": po_line("2", description="  "),
+        "no_amount": po_line("2", amount=None),
+        "repeated_line_no": po_line("1"),
+        "negative_price": po_line("2", price="-1.85", amount="-370.00"),
+        "zero_quantity": po_line("2", quantity="0", amount="0"),
+        "mismatch": po_line("2", amount="470.00"),
+        "unknown_category": po_line("2", category="CAT-999"),
+    }
+    rows = {row_id: purchase_order([po_line("1"), line]) for row_id, line in second.items()}
+
+    clean, quarantined, _ = split(spark, CONFIG["purchase_order"], rows, PO_REFERENCES)
+
+    out_of_range = (
+        "OUT_OF_RANGE",
+        "OUT_OF_RANGE (lines: line.quantity > 0 AND line.unit_price > 0)",
+    )
+    assert clean == set()
+    assert reasons(quarantined) == {
+        "null_line_no": ("NULL_KEY", "NULL_KEY:lines.line_no"),
+        "bad_quantity": ("BAD_TYPE", "BAD_TYPE:lines.quantity"),
+        "bad_line_no": ("BAD_TYPE", "BAD_TYPE:lines.line_no"),
+        "blank_description": ("NULL_REQUIRED", "NULL_REQUIRED:lines.item_description"),
+        "no_amount": ("NULL_REQUIRED", "NULL_REQUIRED:lines.line_amount"),
+        "repeated_line_no": (
+            "RULE_VIOLATION",
+            "RULE_VIOLATION (lines: line_no is unique)",
+        ),
+        "negative_price": out_of_range,
+        "zero_quantity": out_of_range,
+        "mismatch": (
+            "RULE_VIOLATION",
+            "RULE_VIOLATION (lines: abs(line.line_amount - line.quantity * line.unit_price) "
+            "<= 0.01)",
+        ),
+        "unknown_category": ("UNKNOWN_FK", "UNKNOWN_FK:lines.spend_category_id"),
+    }
+
+
+def test_the_line_amount_may_differ_by_one_cent(spark):
+    rows = {
+        "cent_above": purchase_order([po_line(amount="370.01")]),
+        "cent_below": purchase_order([po_line(amount="369.99")]),
+        "two_cents": purchase_order([po_line(amount="370.02")]),
+    }
+
+    clean, _, _ = split(spark, CONFIG["purchase_order"], rows, PO_REFERENCES)
+
+    assert clean == {"cent_above", "cent_below"}
+
+
+def test_header_defects_order_date_and_empty_lines(spark):
+    rows = {
+        "same_day": purchase_order(order_date="2026-01-01"),
+        "future_order": purchase_order(order_date="2026-01-02"),
+        "bad_date": purchase_order(order_date="2026-13-45"),
+        "bad_status": purchase_order(status="APPROVD"),
+        "unknown_supplier": purchase_order(supplier="SUP-99999"),
+        "no_lines": purchase_order(lines=[]),
+        "null_line": purchase_order(lines=[po_line(), None]),
+        # The header comes first within a group, whatever the lines have.
+        "both": purchase_order([po_line(quantity="-1", amount="-1.85")], status="APPROVD"),
+    }
+
+    clean, quarantined, _ = split(spark, CONFIG["purchase_order"], rows, PO_REFERENCES)
+
+    codes = {row_id: row["reason_code"] for row_id, row in quarantined.items()}
+    assert clean == {"same_day"}
+    assert codes == {
+        "future_order": "RULE_VIOLATION",
+        "bad_date": "BAD_TYPE",
+        "bad_status": "BAD_ENUM",
+        "unknown_supplier": "UNKNOWN_FK",
+        "no_lines": "NULL_REQUIRED",
+        "null_line": "NULL_KEY",
+        "both": "BAD_ENUM",
+    }
+    assert quarantined["no_lines"]["reason_detail"] == "NULL_REQUIRED:lines"
+    assert quarantined["both"]["reason_detail"].split("; ")[1].startswith("OUT_OF_RANGE (lines:")
+
+
+def test_total_amount_is_the_sum_of_the_lines(spark):
+    lines = [po_line("1"), po_line("2", quantity="3", price="0.10", amount="0.30")]
+
+    _, _, view = split(
+        spark, CONFIG["purchase_order"], {"po": purchase_order(lines)}, PO_REFERENCES
+    )
+
+    (row,) = view.select("total_amount", "lines").collect()
+    assert str(row["total_amount"]) == "370.30"
+    assert dict(view.dtypes)["total_amount"] == "decimal(18,2)"
+    assert [line["line_no"] for line in row["lines"]] == [1, 2]
+
+
+def test_an_empty_category_table_quarantines_orders_and_loses_none(spark):
+    """collect_set without GROUP BY still gives one row, so the cross join drops nothing."""
+    rows = {"first": purchase_order(), "second": purchase_order(po_id="PO-0000002")}
+
+    clean, quarantined, view = split(
+        spark, CONFIG["purchase_order"], rows, PO_REFERENCES | {"spend_category_id": []}
+    )
+
+    assert clean == set()
+    assert view.count() == 2
+    assert reasons(quarantined) == {
+        row_id: ("UNKNOWN_FK", "UNKNOWN_FK:lines.spend_category_id") for row_id in rows
+    }
+
+
+def test_an_invoice_of_a_rejected_purchase_order_is_rejected_too(spark):
+    """po_id is checked against silver purchase_order, which a rejected PO never reaches."""
+    orders = {
+        "PO-0000001": purchase_order(po_id="PO-0000001"),
+        "PO-0000002": purchase_order(
+            [po_line("1"), po_line("2", amount="999.00")], po_id="PO-0000002"
+        ),
+    }
+    accepted, _, _ = split(spark, CONFIG["purchase_order"], orders, PO_REFERENCES)
+    assert accepted == {"PO-0000001"}
+
+    def invoice(po_id):
+        header = ("INV-0000001", po_id, "SUP-00001", "2026-01-10", "2026-02-09")
+        return (*header, "EUR", "370.00", "0.00", "APPROVED", TIME)
+
+    rows = {"of_accepted_po": invoice("PO-0000001"), "of_rejected_po": invoice("PO-0000002")}
+    known = {
+        "po_id": sorted(accepted),  # the keys that silver purchase_order has
+        "supplier_id": ["SUP-00001"],
+        "currency_code": ["EUR"],
+    }
+
+    clean, quarantined, _ = split(spark, CONFIG["supplier_invoice"], rows, known)
+
+    assert clean == {"of_accepted_po"}
+    assert reasons(quarantined) == {"of_rejected_po": ("UNKNOWN_FK", "UNKNOWN_FK:po_id")}
 
 
 def test_a_column_missing_from_the_file_fails_every_row(spark):

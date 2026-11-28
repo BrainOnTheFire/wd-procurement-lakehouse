@@ -246,3 +246,127 @@ def required(*columns):
 )
 def test_checks_of_the_scd2_dimensions(name, expected):
     assert [check.name for check in build_checks(CONFIG[name])] == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "supplier_invoice",
+            [
+                "NULL_KEY__invoice_id",
+                "BAD_TYPE__invoice_date",
+                "BAD_TYPE__due_date",
+                "BAD_TYPE__amount",
+                "BAD_TYPE__tax_amount",
+                "BAD_TYPE__updated_at",
+                *required("supplier_id", "invoice_date", "due_date", "currency_code"),
+                *required("amount", "tax_amount", "status", "updated_at"),
+                "BAD_ENUM",
+                "OUT_OF_RANGE",
+                "RULE_VIOLATION",
+                "UNKNOWN_FK__po_id",
+                "UNKNOWN_FK__supplier_id",
+                "UNKNOWN_FK__currency_code",
+            ],
+        ),
+        (
+            "invoice_payment",
+            [
+                "NULL_KEY__payment_id",
+                *required("invoice_id", "payment_date", "amount", "currency_code"),
+                *required("payment_method"),
+                "BAD_ENUM",
+                "OUT_OF_RANGE",
+                "UNKNOWN_FK__invoice_id",
+                "UNKNOWN_FK__currency_code",
+            ],
+        ),
+    ],
+)
+def test_checks_of_the_invoice_and_payment_facts(name, expected):
+    assert [check.name for check in build_checks(CONFIG[name])] == expected
+
+
+def line_checks(code, *columns):
+    return [f"{code}__lines_{column}" for column in columns]
+
+
+def test_checks_of_the_purchase_order_cover_header_and_lines_in_one_set():
+    every_column = ("spend_category_id", "item_description", "quantity", "unit_price")
+
+    assert [check.name for check in build_checks(CONFIG["purchase_order"])] == [
+        "NULL_KEY__po_id",
+        *line_checks("NULL_KEY", "line_no"),
+        "BAD_TYPE__order_date",
+        "BAD_TYPE__updated_at",
+        *line_checks("BAD_TYPE", "line_no", "quantity", "unit_price", "line_amount"),
+        *required("supplier_id", "cost_center_id", "order_date", "currency_code"),
+        *required("status", "buyer_name", "updated_at", "lines"),
+        *line_checks("NULL_REQUIRED", *every_column, "line_amount"),
+        "BAD_ENUM",
+        "RULE_VIOLATION",
+        "RULE_VIOLATION__lines_unique_key",
+        "OUT_OF_RANGE__lines",
+        "RULE_VIOLATION__lines",
+        "UNKNOWN_FK__supplier_id",
+        "UNKNOWN_FK__cost_center_id",
+        "UNKNOWN_FK__currency_code",
+        "UNKNOWN_FK__lines_spend_category_id",
+    ]
+
+
+@pytest.fixture(scope="module")
+def po_checks():
+    return build_checks(CONFIG["purchase_order"])
+
+
+def test_only_line_checks_have_a_flag(po_checks):
+    of_lines = {check.name for check in po_checks if "__lines" in check.name}
+
+    # NULL_REQUIRED__lines is about the array itself, a column of the record.
+    assert {check.name for check in po_checks if check.flag} == of_lines - {"NULL_REQUIRED__lines"}
+
+
+def test_no_expectation_or_quarantine_expression_contains_a_lambda(po_checks):
+    """Lambdas run in the validation view; expectations read the flag columns."""
+    for text in (
+        *expectations(po_checks).values(),
+        quarantine_filter(po_checks),
+        reason_code_expression(po_checks),
+        reason_detail_expression(po_checks),
+    ):
+        assert "->" not in text and "forall" not in text
+    for check in po_checks:
+        if check.flag:
+            assert check.passes in (f"line_ok_{check.name}", "fk_ok_lines_spend_category_id")
+
+
+def test_a_line_flag_is_never_null(po_checks):
+    for check in po_checks:
+        if check.flag:
+            assert check.flag.startswith("coalesce(")
+            assert check.flag.endswith(", true)")
+
+
+def test_a_record_needs_at_least_one_line(po_checks):
+    assert by_name(po_checks)["NULL_REQUIRED__lines"].passes == (
+        "_raw.`lines` IS NOT NULL AND size(_raw.`lines`) > 0"
+    )
+
+
+def test_details_of_line_checks_name_the_lines(po_checks):
+    details = by_name(po_checks)
+
+    assert details["BAD_TYPE__lines_quantity"].detail == "BAD_TYPE:lines.quantity"
+    assert details["NULL_KEY__lines_line_no"].detail == "NULL_KEY:lines.line_no"
+    assert details["UNKNOWN_FK__lines_spend_category_id"].detail == (
+        "UNKNOWN_FK:lines.spend_category_id"
+    )
+    assert details["OUT_OF_RANGE__lines"].detail == (
+        "OUT_OF_RANGE (lines: line.quantity > 0 AND line.unit_price > 0)"
+    )
+    assert details["RULE_VIOLATION__lines_unique_key"].detail == (
+        "RULE_VIOLATION (lines: line_no is unique)"
+    )
+    assert len({check.name for check in po_checks}) == len(po_checks)

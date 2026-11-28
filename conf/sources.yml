@@ -8,7 +8,7 @@
 # optional_columns  silver columns that may be empty. Every other column is required.
 # rules           BAD_ENUM / OUT_OF_RANGE / RULE_VIOLATION -> SQL predicate on the silver columns.
 #                 NULL_KEY, NULL_REQUIRED, BAD_TYPE and UNKNOWN_FK are generated.
-#                 Sources without a silver table yet get these settings in stage 6.
+# lines           an ARRAY<STRUCT> column that silver explodes into a table of its own.
 
 currency:
   format: csv
@@ -133,14 +133,33 @@ purchase_order:
     currency_code STRING, status STRING, buyer_name STRING, updated_at STRING,
     lines ARRAY<STRUCT<line_no: STRING, spend_category_id: STRING, item_description: STRING,
     quantity: STRING, unit_price: STRING, line_amount: STRING>>
-  # Keys and references of the exploded lines are added in stage 6.
+  types: {order_date: DATE, updated_at: TIMESTAMP}
   keys: [po_id]
   load_type: scd1
   sequence_by: updated_at
+  rules:
+    BAD_ENUM: "status IN ('DRAFT','APPROVED','SENT','RECEIVED','CLOSED','CANCELLED')"
+    # "Not in the future" as seen from the record itself, so a full refresh gives the same result.
+    RULE_VIOLATION: "order_date <= to_date(updated_at)"
   foreign_keys:
     supplier_id: supplier
     cost_center_id: cost_center
     currency_code: currency
+  # The array that becomes a table of its own. If any line fails, the whole PO is quarantined.
+  # Every line column is required. Rules see one line, as `line`.
+  lines:
+    column: lines
+    table: purchase_order_line
+    keys: [line_no]
+    types:
+      {line_no: INT, quantity: "DECIMAL(12,2)", unit_price: "DECIMAL(18,2)",
+       line_amount: "DECIMAL(18,2)"}
+    rules:
+      OUT_OF_RANGE: "line.quantity > 0 AND line.unit_price > 0"
+      RULE_VIOLATION: "abs(line.line_amount - line.quantity * line.unit_price) <= 0.01"
+    foreign_keys:
+      spend_category_id: spend_category
+    total: {column: total_amount, of: line_amount, type: "DECIMAL(18,2)"}
 
 supplier_invoice:
   format: xml
@@ -159,11 +178,19 @@ supplier_invoice:
     TaxAmount: tax_amount
     Status: status
     UpdatedAt: updated_at
+  types:
+    {invoice_date: DATE, due_date: DATE, amount: "DECIMAL(18,2)", tax_amount: "DECIMAL(18,2)",
+     updated_at: TIMESTAMP}
+  optional_columns: [po_id] # non-PO invoices leave PoId out
   keys: [invoice_id]
   load_type: scd1
   sequence_by: updated_at
+  rules:
+    BAD_ENUM: "status IN ('RECEIVED','APPROVED','PAID','DISPUTED','VOID')"
+    OUT_OF_RANGE: "amount > 0 AND tax_amount >= 0"
+    RULE_VIOLATION: "due_date >= invoice_date"
   foreign_keys:
-    po_id: purchase_order
+    po_id: purchase_order # an invoice of a rejected PO is rejected too (PLAN.md, D4)
     supplier_id: supplier
     currency_code: currency
 
@@ -175,6 +202,9 @@ invoice_payment:
   keys: [payment_id]
   load_type: scd1
   sequence_by: _file_modification_time
+  rules:
+    BAD_ENUM: "payment_method IN ('ACH','WIRE','CARD','CHECK')"
+    OUT_OF_RANGE: "amount > 0"
   foreign_keys:
     invoice_id: supplier_invoice
     currency_code: currency
