@@ -1,15 +1,16 @@
 -- Stage 4 checks for the dev target. Run in the Databricks SQL editor, one statement at a time,
--- after day0 and delta 1 (scale small, seed 42) have gone through the pipeline.
+-- after day0 and delta 1 (and any later deltas; scale small, seed 42) have gone through the
+-- pipeline. Every manifest in the Volume must belong to a run that the pipeline has loaded.
 -- With another catalog or target, replace `procurement` and `dev_`.
 -- Every query returns a `result` column, and every row must say OK.
 
--- 1. quarantine_exchange_rate against the QUARANTINED entries of the delta-1 manifest, matched
---    on file and values as received. Expected: 3 rows (NULL_KEY, BAD_TYPE, OUT_OF_RANGE), all
---    OK. A row that is only on one side shows as MISSING or UNEXPECTED.
+-- 1. quarantine_exchange_rate against the QUARANTINED entries of the delta manifests, matched
+--    on file and values as received. Expected: 3 rows per delta (NULL_KEY, BAD_TYPE,
+--    OUT_OF_RANGE), all OK. A row that is only on one side shows as MISSING or UNEXPECTED.
 WITH manifest AS (
   SELECT explode(rejections) AS entry
   FROM read_files(
-    '/Volumes/procurement/dev_ops/manifests/delta_0001/expected_rejections.json',
+    '/Volumes/procurement/dev_ops/manifests/delta_*/expected_rejections.json',
     format => 'json',
     multiLine => true,
     schema => 'rejections ARRAY<STRUCT<source: STRING, file: STRING, record_number: INT,
@@ -47,7 +48,7 @@ FULL OUTER JOIN actual AS a
     AND e.rate_date <=> a.rate_date
     AND e.currency_code <=> a.currency_code
     AND e.rate_to_usd <=> a.rate_to_usd
-ORDER BY e.record_number;
+ORDER BY coalesce(e.file, a.file), e.record_number;
 
 -- 2. DEDUPED entries: both copies pass the checks, silver keeps one, none is quarantined.
 --    Expected: 1 row with 2 / 1 / 0, OK.
@@ -86,8 +87,8 @@ SELECT *,
 FROM counted;
 
 -- 3. Per file of the three sources: bronze = clean + quarantine.
---    Expected: 4 rows, all OK: day0 of currency (12), payment_terms (6) and exchange_rate
---    (4380 = 4380 + 0), and delta 1 of exchange_rate (16 = 13 + 3).
+--    Expected: all OK: day0 of currency (12), payment_terms (6) and exchange_rate
+--    (4380 = 4380 + 0), and 1 row per delta of exchange_rate (16 = 13 + 3).
 WITH counted AS (
   SELECT 'currency' AS source, 'bronze' AS side, _source_file
   FROM procurement.dev_bronze.bronze_currency
@@ -128,8 +129,27 @@ FROM per_file
 ORDER BY source, file;
 
 -- 4. The silver tables hold one row per key, and day0 has nothing to quarantine.
---    Expected: 3 rows, all OK: 12, 6 and 4392 (4380 of day0 + 12 of delta 1).
-WITH actual AS (
+--    For exchange_rate the expected counts come from all manifests: the records of its files
+--    less every rejection is the number of keys, and quarantine has the QUARANTINED ones.
+--    Expected: 3 rows, all OK: 12, 6, and 4380 of day0 + 12 per delta.
+WITH exchange_rate_files AS (
+  SELECT entry.records AS records,
+    size(filter(rejections, r -> r.file = entry.file)) AS rejected,
+    size(filter(rejections,
+      r -> r.file = entry.file AND r.expected_outcome = 'QUARANTINED')) AS quarantined
+  FROM (
+    SELECT explode(files) AS entry, rejections
+    FROM read_files(
+      '/Volumes/procurement/dev_ops/manifests/*/expected_rejections.json',
+      format => 'json',
+      multiLine => true,
+      schema => 'files ARRAY<STRUCT<source: STRING, file: STRING, records: INT>>,
+        rejections ARRAY<STRUCT<file: STRING, expected_outcome: STRING>>'
+    )
+  )
+  WHERE entry.source = 'exchange_rate'
+),
+actual AS (
   SELECT 'currency' AS source, count(*) AS silver_rows,
     count(DISTINCT currency_code) AS distinct_keys,
     (SELECT count(*) FROM procurement.dev_silver.quarantine_currency) AS quarantined_rows
@@ -144,8 +164,11 @@ WITH actual AS (
   FROM procurement.dev_silver.exchange_rate
 ),
 expected AS (
-  SELECT * FROM VALUES ('currency', 12, 0), ('payment_terms', 6, 0), ('exchange_rate', 4392, 3)
+  SELECT * FROM VALUES ('currency', 12, 0), ('payment_terms', 6, 0)
     AS t(source, expected_rows, expected_quarantined)
+  UNION ALL
+  SELECT 'exchange_rate', sum(records - rejected), sum(quarantined)
+  FROM exchange_rate_files
 )
 SELECT source, e.expected_rows, a.silver_rows, a.distinct_keys, a.quarantined_rows,
   CASE

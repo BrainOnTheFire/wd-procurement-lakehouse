@@ -16,10 +16,60 @@ resources:
           # generate_data writes file by file: start only after 60 quiet seconds.
           wait_after_last_change_seconds: 60
 
+      # Sent when the run fails. notify_on_failure fails on purpose: without that, a run whose
+      # last task succeeded would count as successful and send nothing.
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+
       tasks:
         - task_key: ingest_pipeline
           pipeline_task:
             pipeline_id: ${resources.pipelines.procurement_pipeline.id}
+
+        - task_key: reconcile
+          depends_on:
+            - task_key: ingest_pipeline
+          run_if: ALL_DONE
+          # A retry would only delay the failure of a file that does not reconcile.
+          max_retries: 0
+          disable_auto_optimization: true
+          environment_key: default
+          spark_python_task:
+            python_file: ../jobs/reconcile.py
+            parameters:
+              - --catalog=${var.catalog}
+              - --schema-prefix=${var.schema_prefix}
+              - --sources-path=${workspace.file_path}/conf/sources.yml
+              - --pipeline-id=${resources.pipelines.procurement_pipeline.id}
+              - --job-run-id={{job.run_id}}
+              - --job-start-ms={{job.start_time.timestamp_ms}}
+              - --pipeline-state={{tasks.ingest_pipeline.result_state}}
+
+        - task_key: notify_on_failure
+          # run_if looks at these tasks, so both are listed.
+          depends_on:
+            - task_key: ingest_pipeline
+            - task_key: reconcile
+          run_if: AT_LEAST_ONE_FAILED
+          max_retries: 0
+          disable_auto_optimization: true
+          environment_key: default
+          spark_python_task:
+            python_file: ../jobs/notify.py
+            parameters:
+              - --catalog=${var.catalog}
+              - --schema-prefix=${var.schema_prefix}
+              - --job-run-id={{job.run_id}}
+              - --pipeline-state={{tasks.ingest_pipeline.result_state}}
+              - --reconcile-state={{tasks.reconcile.result_state}}
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "3" # Python 3.12, as in .python-version
+            dependencies:
+              - ../dist/*.whl
 
     # Run once per target before the other jobs; running it again changes nothing.
     setup:

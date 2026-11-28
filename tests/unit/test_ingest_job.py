@@ -1,11 +1,25 @@
-"""Checks that the ingest job agrees with the pipeline and the generator."""
+"""Checks that the ingest job agrees with the pipeline, the generator and its Python tasks."""
 
+import re
 from pathlib import Path
 
 import pytest
 import yaml
 
+from procurement.ops import notify, reconcile
+
 ROOT = Path(__file__).parents[2]
+PIPELINE_ID = "e634fd4e-5d91-471b-bc7c-d4b256ef5f77"
+# What a run would put in place of the references that only the job knows.
+RUN_VALUES = {
+    "${workspace.file_path}": "/Workspace/files",
+    "${resources.pipelines.procurement_pipeline.id}": PIPELINE_ID,
+    "{{job.run_id}}": "454492775927400",
+    "{{job.start_time.timestamp_ms}}": "1795865015297",
+    "{{tasks.ingest_pipeline.result_state}}": "success",
+    "{{tasks.reconcile.result_state}}": "failed",
+}
+PYTHON_TASKS = {"reconcile": reconcile, "notify_on_failure": notify}
 
 
 def load_yaml(path: str) -> dict:
@@ -66,10 +80,86 @@ def test_a_second_run_waits_in_the_queue(job):
     assert job["queue"] == {"enabled": True}
 
 
+def tasks_of(job: dict) -> dict:
+    return {task["task_key"]: task for task in job["tasks"]}
+
+
 def test_the_ingest_task_runs_a_normal_update_of_the_pipeline(job):
-    task = next(t for t in job["tasks"] if t["task_key"] == "ingest_pipeline")
+    task = tasks_of(job)["ingest_pipeline"]
 
     # No full_refresh: a run processes only the new files.
     assert task["pipeline_task"] == {
         "pipeline_id": "${resources.pipelines.procurement_pipeline.id}"
     }
+
+
+def test_the_task_graph_and_its_conditions(job):
+    graph = {
+        key: (sorted(d["task_key"] for d in task.get("depends_on", [])), task.get("run_if"))
+        for key, task in tasks_of(job).items()
+    }
+
+    assert graph == {
+        "ingest_pipeline": ([], None),
+        # Also after a failed update: it reports what was loaded.
+        "reconcile": (["ingest_pipeline"], "ALL_DONE"),
+        # On both: a failed update must reach it even if reconcile succeeded.
+        "notify_on_failure": (["ingest_pipeline", "reconcile"], "AT_LEAST_ONE_FAILED"),
+    }
+
+
+def test_the_failure_email_goes_to_the_deploying_user_and_no_address_is_in_the_repo(job):
+    assert job["email_notifications"] == {"on_failure": ["${workspace.current_user.userName}"]}
+    assert not re.search(r"[\w.+-]+@[\w-]+\.\w+", (ROOT / "resources" / "jobs.yml").read_text())
+
+
+@pytest.mark.parametrize("key", PYTHON_TASKS)
+def test_the_python_tasks_are_serverless_and_not_retried(job, key):
+    task = tasks_of(job)[key]
+
+    assert task["max_retries"] == 0
+    assert task["disable_auto_optimization"] is True
+    assert task["environment_key"] in {e["environment_key"] for e in job["environments"]}
+    assert not {"new_cluster", "existing_cluster_id", "job_cluster_key"} & task.keys()
+
+
+def arguments(job: dict, key: str, target: str) -> list[str]:
+    found = []
+    for argument in tasks_of(job)[key]["spark_python_task"]["parameters"]:
+        for reference, value in RUN_VALUES.items():
+            argument = argument.replace(reference, value)
+        found.append(resolve(argument, target))
+    # Nothing is left that no one would fill in.
+    assert not [a for a in found if "{" in a]
+    # One token per argument: schema_prefix is empty in prod.
+    assert all(a.startswith("--") and "=" in a for a in found)
+    return found
+
+
+@pytest.mark.parametrize(("target", "prefix"), [("dev", "dev_"), ("prod", "")])
+def test_reconcile_gets_what_its_command_line_needs(job, target, prefix):
+    args = reconcile.parse_args(arguments(job, "reconcile", target))
+
+    assert (args.catalog, args.schema_prefix) == ("procurement", prefix)
+    assert (args.pipeline_id, args.pipeline_state) == (PIPELINE_ID, "success")
+    assert (args.job_run_id, args.job_start_ms) == (454492775927400, 1795865015297)
+    assert (ROOT / args.sources_path.removeprefix("/Workspace/files/")).is_file()
+    landing = reconcile.RunContext(
+        args.catalog, args.schema_prefix, args.pipeline_id, 1, 1, "success"
+    ).landing_path
+    assert f"{landing}/" == resolve(job["trigger"]["file_arrival"]["url"], target)
+
+
+@pytest.mark.parametrize("target", ["dev", "prod"])
+def test_notify_gets_what_its_command_line_needs(job, target):
+    args = notify.parse_args(arguments(job, "notify_on_failure", target))
+
+    assert (args.pipeline_state, args.reconcile_state) == ("success", "failed")
+
+
+@pytest.mark.parametrize("key", PYTHON_TASKS)
+def test_each_python_task_runs_its_entry_point(job, key):
+    script = tasks_of(job)[key]["spark_python_task"]["python_file"]
+    source = (ROOT / "resources" / script).resolve().read_text(encoding="utf-8")
+
+    assert f"from {PYTHON_TASKS[key].__name__} import main" in source

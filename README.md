@@ -76,8 +76,8 @@ a hash of the package files and the git state into the wheel
 
 Run the `setup` job first. It creates whatever is missing of the catalog, the `bronze`, `silver`,
 `gold` and `ops` schemas (with the schema prefix, e.g. `dev_ops`), the `ops.landing` and
-`ops.manifests` Volumes, and the `ops.run_log` and `ops.ingestion_log` tables. Running it again
-changes nothing. It does not alter an existing table whose columns differ from the code.
+`ops.manifests` Volumes, and the `ops.run_log`, `ops.ingestion_log` and
+`ops.expectation_metrics` tables. Running it again changes nothing. It does not alter an existing table whose columns differ from the code.
 
 ```bash
 databricks bundle run setup -t dev
@@ -137,6 +137,31 @@ development update by hand (`--development=true`, or development mode in the UI)
 
 Each update loads only new files. The SQL checks of the deployed tables are in
 [tests/integration/](tests/integration/).
+
+### Ingest job
+
+`procurement_ingest` ([resources/jobs.yml](resources/jobs.yml)) runs the pipeline and then checks
+it ([how it works](docs/architecture.md#6-operational-tables-ops)):
+
+1. `ingest_pipeline` runs a pipeline update.
+2. `reconcile` checks every new file (`rows_bronze = rows_silver_clean + rows_quarantined`),
+   writes `ops.ingestion_log`, `ops.run_log` and `ops.expectation_metrics`, and fails on a
+   mismatch or a rejected file (empty, missing column, schema drift).
+3. `notify_on_failure` runs after a failure and fails on purpose, so that the run fails and the
+   job sends its failure email to the user who deployed it.
+
+**On `dev` the file arrival trigger is on:** any new file in `ops.landing` starts a run, also one
+that `generate_data` writes. The job can be started by hand too:
+
+```bash
+databricks bundle run procurement_ingest -t dev
+```
+
+To see a failing run, add a bad file to a delta that has not been generated yet:
+
+```bash
+databricks bundle run generate_data -t dev --params run=delta,day=9,bad_file=missing_column
+```
 
 #### Package check
 

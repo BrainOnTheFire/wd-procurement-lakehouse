@@ -249,7 +249,7 @@ of `RECEIVED` / `DISPUTED` invoices, and later `due_date`s of open invoices to f
 |---|---|---|---|
 | file not empty | file | `EMPTY_FILE` | 0 rows |
 | required columns present | file | `MISSING_COLUMN` | `supplier_id` absent from CSV header: every row fails the not-null check on that column (architecture.md §6) |
-| rescued data share ≤ 5 % | file | `SCHEMA_DRIFT` | many values not matching schema |
+| schema match | file | `SCHEMA_DRIFT` | more than 5 % of the file's bronze rows have `_rescued_data`, so the file does not match its schema. It measures schema mismatch, not bad rows. Covered by local tests only, **unverified on `dev`** |
 | not null | row | `NULL_KEY` / `NULL_REQUIRED` | `po_id` is null |
 | exact duplicate | row | `DUPLICATE_KEY` | the same row twice in one file. **Not quarantined:** deduplicated by `AUTO CDC` (outcome `DEDUPED`); the code is used in the generator manifest and is not a quarantine reason |
 | type / parse | row | `BAD_TYPE` | `order_date = "2026-13-45"`: `try_cast` of a non-empty value gives `NULL` (text formats only) |
