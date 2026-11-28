@@ -13,6 +13,7 @@ artifacts:
     type: whl
     build: uv build --wheel
     # A new wheel version per deploy, so serverless does not reuse a cached older build.
+    # CLI 1.28.0 applies it to the jobs only, not to the pipeline's environment.
     dynamic_version: true
 
 variables:
@@ -27,6 +28,10 @@ targets:
     default: true
     # Prefixes deployed resource names with the user name and pauses triggers.
     mode: development
+    presets:
+      # Pipeline development mode keeps compute warm, and warm compute kept running the package
+      # of its first update after later deploys (docs/architecture.md, section 3).
+      pipelines_development: false
     variables:
       schema_prefix: dev_
 

@@ -125,16 +125,12 @@ on the invoice date, also after the supplier changes them
 only warn. One expectation fails the update: a guard that the session time zone is the pinned
 `UTC`, checked whenever `fct_spend` is refreshed.
 
-**Known issue: stale package in development mode.** On `dev` (2026-11-28, CLI 1.28.0) an update
-after a deploy ran an older version of the `procurement` package, although the deployed wheel was
-new. The likely cause is that development updates reuse warm compute: stopping the pipeline did not
-help, and neither did a wheel with a new version in its file name. The sign is an error that
-contradicts the deployed code, such as `unknown fields` for a setting that the code supports. An
-update outside development mode did pick up the new package:
-
-```bash
-databricks pipelines start-update <pipeline_id> --development=false
-```
+**Pipeline development mode is off, also on `dev`.** Warm development compute kept running the
+`procurement` package of its first update after later deploys, while the pipeline source files and
+`conf/` came from the new deploy. The `dev` target therefore turns pipeline development mode off:
+updates start more slowly, but run the deployed package
+([evidence and trade-offs](docs/architecture.md#3-unity-catalog-layout)). Do not start a
+development update by hand (`--development=true`, or development mode in the UI).
 
 Each update loads only new files. The SQL checks of the deployed tables are in
 [tests/integration/](tests/integration/).

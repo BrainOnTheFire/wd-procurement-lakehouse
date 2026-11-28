@@ -53,6 +53,15 @@ def test_it_is_serverless_and_triggered(pipeline):
     assert "clusters" not in pipeline
 
 
+def test_dev_updates_do_not_run_in_development_mode():
+    # Warm development compute kept the package of its first update (architecture.md, section 3).
+    # `mode: development` turns pipeline development mode on unless this preset says otherwise.
+    dev = load_yaml(ROOT / "databricks.yml")["targets"]["dev"]
+
+    assert dev["mode"] == "development"
+    assert dev["presets"]["pipelines_development"] is False
+
+
 def test_source_files_exist(pipeline):
     assert all(path.is_file() for path in source_files(pipeline))
 

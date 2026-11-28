@@ -67,6 +67,44 @@ workspace refuses it, the catalog is created once in Catalog Explorer and the jo
 schema prefix (`dev_bronze`, … vs `bronze`, …) and by pipeline/job names (the bundle's development
 mode adds a `[dev <user>]` prefix).
 
+**No pipeline development mode.** The bundle's development mode would also switch on the pipeline's
+development mode, so the `dev` target overrides it (`presets.pipelines_development: false` in
+[databricks.yml](../databricks.yml)); the other development presets stay. Checked on `dev`
+(2026-11-28, CLI 1.28.0) with a temporary one-row view that reported which package code ran:
+
+| Pipeline development mode | Deployed change | Compute | Code that ran |
+|---|---|---|---|
+| on | first update (A) | new | A |
+| on | package code (B) | same | A, stale |
+| on | package code (C) | same | A, stale |
+| on | C, plus a new wheel version and file name | same | A, stale |
+| off | package code (D) | new | D |
+| off | package code (E), about 3 minutes after D | new again | E |
+
+- **Observed:** on warm development compute, every update ran the package installed by the first
+  one. Each update had a new Python process and a new environment folder, yet the installed files
+  were the old ones, so it was not a module cached in memory. A new wheel path and version in the
+  pipeline settings did not help.
+- **Not known:** how Databricks prepares that environment. That changes to other dependencies would
+  be ignored too is an inference; it was not tested.
+- **Cost:** each update gets new compute. The two updates took 148 s and 158 s from creation to
+  completion, against 103–114 s for the three updates on warm compute (164 s for the first one,
+  which also started compute). These are single measurements on a small data set.
+- **Documented run behavior:** Databricks describes an "automatic retry and restart" behavior in
+  which compute shuts down right after the run and certain errors are retried, so a failure can
+  take longer to surface and use more quota ([docs](https://docs.databricks.com/aws/en/ldp/updates)).
+  The page assigns it by how an update is started (Jobs, API) and does not use the term
+  "development mode", so linking it to this setting is an inference. No retry was observed here.
+- **CLI detail:** `dynamic_version` gives the jobs a wheel with a new version on every deploy, but
+  CLI 1.28.0 does not apply it to a pipeline's `environment.dependencies`
+  ([source](https://github.com/databricks/cli/blob/v1.28.0/bundle/libraries/switch_to_patched_wheels.go)),
+  so the pipeline always installs `procurement-0.1.0-py3-none-any.whl`. New compute installed the
+  current contents of that path in both checks.
+- **Alternative, not tested:** drop the wheel from the pipeline and import `procurement` from the
+  workspace files that a deploy syncs. It might keep development mode and warm compute. The
+  pipeline would have to add the source path and list the package dependencies itself, and whether
+  changed imports are picked up on warm compute would need the same check.
+
 ## 4. Metadata-driven pipeline
 
 One config file `conf/sources.yml` describes every source. The pipeline source code **loops over the
