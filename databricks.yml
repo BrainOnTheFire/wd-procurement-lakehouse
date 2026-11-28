@@ -1,4 +1,4 @@
-# Databricks Asset Bundle. The ingest job arrives in a later stage.
+# Databricks Asset Bundle.
 # The workspace host is deliberately absent; the CLI takes it from DATABRICKS_HOST
 # or ~/.databrickscfg.
 bundle:
@@ -26,7 +26,8 @@ variables:
 targets:
   dev:
     default: true
-    # Prefixes deployed resource names with the user name and pauses triggers.
+    # Prefixes deployed resource names with the user name and pauses triggers, except where a
+    # resource unpauses its own (procurement_ingest).
     mode: development
     presets:
       # Pipeline development mode keeps compute warm, and warm compute kept running the package
