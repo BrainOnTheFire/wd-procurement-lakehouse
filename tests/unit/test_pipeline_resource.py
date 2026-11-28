@@ -53,6 +53,15 @@ def test_it_is_serverless_and_triggered(pipeline):
     assert "clusters" not in pipeline
 
 
+def test_dev_updates_do_not_run_in_development_mode():
+    # Warm development compute kept the package of its first update (architecture.md, section 3).
+    # `mode: development` turns pipeline development mode on unless this preset says otherwise.
+    dev = load_yaml(ROOT / "databricks.yml")["targets"]["dev"]
+
+    assert dev["mode"] == "development"
+    assert dev["presets"]["pipelines_development"] is False
+
+
 def test_source_files_exist(pipeline):
     assert all(path.is_file() for path in source_files(pipeline))
 
@@ -69,7 +78,10 @@ def test_code_and_definition_use_the_same_configuration_keys(pipeline):
 
 
 def test_every_layer_is_a_source_file_of_the_pipeline(pipeline):
-    assert [path.name for path in source_files(pipeline)] == ["bronze.py", "silver.py", "gold.py"]
+    names = [path.name for path in source_files(pipeline)]
+
+    # package.py is not a layer: it records which package code the update ran.
+    assert names == ["bronze.py", "silver.py", "gold.py", "package.py"]
 
 
 def test_the_session_time_zone_is_pinned_to_the_one_of_the_local_tests(pipeline):
@@ -108,6 +120,14 @@ def test_publishes_to_the_gold_schema_of_the_target(pipeline, target, prefix):
     gold = pipeline["configuration"]["procurement.gold_schema"]
 
     assert resolve(gold, target) == f"procurement.{prefix}gold"
+
+
+@pytest.mark.parametrize(("target", "prefix"), [("dev", "dev_"), ("prod", "")])
+def test_records_the_package_in_the_ops_schema_of_the_target(pipeline, target, prefix):
+    assert "ops" in SCHEMAS
+    ops = pipeline["configuration"]["procurement.ops_schema"]
+
+    assert resolve(ops, target) == f"procurement.{prefix}ops"
 
 
 @pytest.mark.parametrize("target", ["dev", "prod"])

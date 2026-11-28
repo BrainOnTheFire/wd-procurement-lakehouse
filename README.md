@@ -70,7 +70,9 @@ databricks bundle deploy -t dev
 The catalog defaults to `procurement`; to use another one, pass `--var="catalog=<name>"` to both
 `deploy` and `run`.
 A deploy builds the project wheel with `uv build` and creates the jobs in
-[resources/jobs.yml](resources/jobs.yml).
+[resources/jobs.yml](resources/jobs.yml). The build hook ([hatch_build.py](hatch_build.py)) writes
+a hash of the package files and the git state into the wheel
+([the package check](#package-check)).
 
 Run the `setup` job first. It creates whatever is missing of the catalog, the `bronze`, `silver`,
 `gold` and `ops` schemas (with the schema prefix, e.g. `dev_ops`), the `ops.landing` and
@@ -125,19 +127,36 @@ on the invoice date, also after the supplier changes them
 only warn. One expectation fails the update: a guard that the session time zone is the pinned
 `UTC`, checked whenever `fct_spend` is refreshed.
 
-**Known issue: stale package in development mode.** On `dev` (2026-11-28, CLI 1.28.0) an update
-after a deploy ran an older version of the `procurement` package, although the deployed wheel was
-new. The likely cause is that development updates reuse warm compute: stopping the pipeline did not
-help, and neither did a wheel with a new version in its file name. The sign is an error that
-contradicts the deployed code, such as `unknown fields` for a setting that the code supports. An
-update outside development mode did pick up the new package:
-
-```bash
-databricks pipelines start-update <pipeline_id> --development=false
-```
+**Pipeline development mode is off, also on `dev`.** Warm development compute kept running the
+`procurement` package of its first update after later deploys. The first sign, in stage 6, was an
+`unknown fields` error for a setting that the deployed code supported: apparently a new `conf/`
+read by old code. The `dev` target therefore turns pipeline development mode off:
+updates start more slowly, but run the deployed package
+([evidence and trade-offs](docs/architecture.md#3-unity-catalog-layout)). Do not start a
+development update by hand (`--development=true`, or development mode in the UI).
 
 Each update loads only new files. The SQL checks of the deployed tables are in
 [tests/integration/](tests/integration/).
+
+#### Package check
+
+Did the last update run the deployed package? Each update records the build information of the
+package that it imported in `ops.pipeline_package`. After a deploy and a run:
+
+1. Get the expected hash. The command finds the wheel in the deployed pipeline settings, downloads
+   it and prints the content hash from inside it (add `-p <profile>` if you need one):
+
+   ```bash
+   uv run python -m procurement.ops.deployed_package --target dev
+   ```
+
+2. Run [stage7a_package_checks.sql](tests/integration/stage7a_package_checks.sql) in the SQL editor
+   and give that hash as `:expected_content_hash`. For another target or catalog, change the table
+   name in the file.
+
+`OK` means that the recorded hash is the deployed one. `NOT OK` means that it is not, for example
+after a deploy that no update has run yet. Check also that the update succeeded
+([what the check does not show](docs/architecture.md#package-record-and-check)).
 
 ### CI
 

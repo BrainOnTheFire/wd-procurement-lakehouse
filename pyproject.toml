@@ -26,6 +26,10 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/procurement"]
 
+# Writes the content hash and git state of the build into the wheel (hatch_build.py).
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "hatch_build.py"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["--strict-markers"]

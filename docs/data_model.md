@@ -385,3 +385,19 @@ category of its supplier. The generator picks the category of a line independent
 supplier's, so a category can have much of one and little of the other. Totals over all
 categories are comparable in scope only: they still differ by date, status filters and non-PO
 invoices.
+
+## 7. Package record
+
+`ops.pipeline_package` is not business data: a materialized view with one row that says which
+`procurement` package an update ran
+([how it is used](architecture.md#package-record-and-check)). The other `ops` tables are described
+in [architecture.md §6](architecture.md#6-operational-tables-ops).
+
+| Column | Type | Content |
+|---|---|---|
+| `content_hash` | `STRING` | SHA-256 (hex) of the package files, from the imported package; `unbuilt` without build information |
+| `git_sha` | `STRING` | commit of the build, or `unknown` |
+| `git_dirty` | `BOOLEAN` | uncommitted changes anywhere in the repository at build time, including untracked files that are not ignored; `NULL` if unknown |
+| `built_at` | `STRING` | build time, ISO 8601 in UTC, or `unknown` |
+| `package_version` | `STRING` | `procurement.__version__` of the imported package; informative, a deploy does not change it |
+| `recorded_at` | `TIMESTAMP` | when the row was computed |
