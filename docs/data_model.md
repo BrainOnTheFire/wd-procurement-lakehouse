@@ -308,9 +308,80 @@ integration test can assert *exactly* which rows must land in quarantine:
 
 | Mart | Grain | Built from |
 |---|---|---|
-| `fct_spend` | invoice | invoice ⋈ supplier (as of `invoice_date`) ⋈ PO ⋈ cost_center (as of `order_date`) ⋈ exchange_rate (`invoice_date`) → `amount_usd` |
-| `supplier_payment_performance` | supplier × month | invoices ⋈ payments ⋈ payment_terms: avg days to pay, % paid on time, open amount |
-| `spend_by_category_month` | category (all levels) × cost_center × month | PO lines (committed spend) and `fct_spend` (invoiced spend, category via supplier as-of), rolled up through the `spend_category` hierarchy |
+| `fct_spend` | invoice | invoice ⋈ supplier (as of `invoice_date`) ⋈ payment_terms ⋈ PO ⋈ cost_center (as of `order_date`) ⋈ exchange_rate (`invoice_date`) → `amount_usd` |
+| `supplier_payment_performance` | supplier × month of `invoice_date` | `fct_spend` ⋈ payments: avg days to pay, % paid on time, open amount |
+| `spend_by_category_month` | month × category (all levels) × cost_center | PO lines (committed spend) and `fct_spend` (invoiced spend, category via supplier as-of), rolled up through the `spend_category` hierarchy |
 
 The point-in-time join is the showcase: an invoice from March keeps the supplier's March payment terms
-even after the supplier changes terms in April.
+even after the supplier changes terms in April
+([the rule](architecture.md#5-layers-inside-the-pipeline)).
+
+USD amounts are `DECIMAL(18,2)`: each source amount × `rate_to_usd` of its business date and
+currency, rounded half up, then summed. A month is its first day, a `DATE`.
+
+### 6.1 `fct_spend`
+All invoices, whatever their status. Every join is a left join.
+
+| Columns | From |
+|---|---|
+| `invoice_id`, `po_id`, `supplier_id`, `invoice_date`, `invoice_month`, `due_date`, `status`, `currency_code`, `amount`, `tax_amount` | `supplier_invoice` |
+| `supplier_name`, `supplier_country_code`, `spend_category_id`, `payment_terms_code`, `supplier_version_start` | the `supplier` version of `invoice_date` |
+| `payment_terms_due_days`, `terms_due_date` (= `invoice_date` + days) | `payment_terms` of that version |
+| `order_date` | `purchase_order` |
+| `cost_center_id` (of the PO), `cost_center_name`, `cost_center_version_start` | the `cost_center` version of `order_date` |
+| `rate_to_usd`, `amount_usd`, `tax_amount_usd` | `exchange_rate` of `invoice_date` |
+
+A non-PO invoice has no `order_date` and no cost center. Without a rate, the USD columns are `NULL`.
+
+### 6.2 `supplier_payment_performance`
+`VOID` invoices are left out; all others count, `DISPUTED` too. Columns: `supplier_id`,
+`invoice_month`, `supplier_name` (the current one) and:
+
+| Column | Definition |
+|---|---|
+| `invoice_count` | invoices of the supplier dated in the month |
+| `paid_invoice_count` | invoices whose payments cover `amount + tax_amount`, whatever the status says |
+| `avg_days_to_pay` | over paid invoices: last `payment_date` − `invoice_date`; `NULL` if none is paid |
+| `paid_on_time_count` | paid invoices whose last `payment_date` ≤ `terms_due_date` |
+| `paid_on_time_pct` | `paid_on_time_count` / `paid_invoice_count` × 100; `NULL` if none is paid |
+| `invoiced_amount_usd` | Σ (`amount_usd` + `tax_amount_usd`) |
+| `open_amount_usd` | Σ unpaid rest of each invoice (never below 0) × rate of `invoice_date` |
+
+- **On time** is measured by the payment terms the supplier had on the invoice date, not by
+  `due_date`: later deltas move `due_date` of open invoices (section 4.2). A paid invoice without
+  `terms_due_date` counts as not on time.
+- The percentage covers paid invoices only. Counting overdue unpaid ones would need the current
+  date, so the result would depend on when it is refreshed.
+- `open_amount_usd` reflects every payment loaded so far; it is not a balance at the end of the
+  month. Tax and amount are converted together here and separately in `invoiced_amount_usd`, so
+  an unpaid invoice can differ by 0.01 between the two.
+- A payment in another currency than its invoice cannot be added up: it is not counted, and a
+  warning reports it. A payment dated before its invoice counts and is reported too (section 4.3).
+- An invoice without a rate is missing from both USD sums (`fct_spend` reports it).
+
+### 6.3 `spend_by_category_month`
+Columns: `month`, `category_id`, `category_name`, `parent_category_id`, `category_level`,
+`cost_center_id`, `committed_amount_usd`, `invoiced_amount_usd`, `amounts_without_rate`.
+
+| | Committed | Invoiced |
+|---|---|---|
+| Source | PO lines of orders that are not `DRAFT` or `CANCELLED` | `fct_spend` without `VOID` |
+| Amount (net of tax) | `line_amount` | `amount` |
+| Date (month and rate) | `order_date` | `invoice_date` |
+| Category | of the line | of the supplier on `invoice_date` |
+| Cost center | of the PO | of the PO; `NULL` for a non-PO invoice |
+
+- **A parent includes everything below it**, so add up rows of one `category_level` only.
+- **Hierarchy:** the current versions of `spend_category` (name, parent, level), unlike the other
+  dimensions: a renamed or moved category reports its whole history in one place.
+- Spend whose category is unknown stays in a row with a `NULL` category, so level-1 rows plus
+  `NULL` rows give the total.
+- `amounts_without_rate` counts the lines and invoices of the row that have no rate; their USD
+  amount is missing from the sums.
+
+**Limitation: committed and invoiced amounts do not compare within a category.** They take the
+category from different places: a PO line has its own, while an invoice has no lines and gets the
+category of its supplier. The generator picks the category of a line independently of the
+supplier's, so a category can have much of one and little of the other. Totals over all
+categories are comparable in scope only: they still differ by date, status filters and non-PO
+invoices.

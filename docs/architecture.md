@@ -272,10 +272,72 @@ and deletes none: a line that a newer version of the PO no longer has would stay
 generator never removes lines.
 
 ### gold — materialized views
-- `fct_spend` — invoices joined to supplier / cost center **as of the business date**
-  (`invoice_date BETWEEN __START_AT AND COALESCE(__END_AT, '9999-12-31')`), amounts in USD via `exchange_rate`.
+- `fct_spend` — invoices joined to supplier / cost center **as of the business date**, amounts in
+  USD via `exchange_rate`.
 - `supplier_payment_performance` — days-to-pay, on-time % vs payment terms.
 - `spend_by_category_month` — spend rolled up through the category hierarchy.
+
+Columns and metric definitions: [data_model.md §6](data_model.md#6-gold-marts). The queries are
+plain SQL in [marts.py](../src/procurement/pipeline/marts.py), so
+[local tests](../tests/unit/test_marts_spark.py) run the same SQL as the pipeline.
+
+**Point-in-time join.** A business date is a `DATE`, `__START_AT` / `__END_AT` are timestamps.
+They are compared by day:
+
+```sql
+to_date(v.__START_AT) <= business_date
+AND (v.__END_AT IS NULL OR business_date < to_date(v.__END_AT))
+```
+
+- The supplier is read as of `invoice_date`, the cost center as of the `order_date` of the PO.
+- The start day is included, the end day is not. A change applies to the documents of its own
+  day, whatever its time (the generator does the same when it sets `due_date`).
+- Of two versions that start on one day, the earlier one has an empty range, so at most one
+  version matches. `BETWEEN __START_AT AND __END_AT` would not do: both ends are included, so a
+  document of a day on which a version changes at midnight would match two versions.
+- **No matching version** (a document dated before the first one): the row stays, the columns of
+  that dimension are `NULL`, and a warn-only expectation counts it. No other version is used
+  instead.
+- **Time zone:** the day of a timestamp depends on the session time zone, so the pipeline
+  configuration pins `spark.sql.session.timeZone` to `UTC`, as the local tests do, and a guard
+  checks it (below).
+- **Restatement:** a record that arrives late is filed into the history, so it can change gold
+  rows of the days that its version covers. A change with a newer `updated_at` does not affect
+  documents of earlier days.
+
+**Warnings.** Gold expectations only warn; no row is dropped. `fct_spend` reports a missing
+supplier version, cost center version or exchange rate, and `spend_by_category_month` an amount
+without a rate. The payment checks (a payment before its invoice date, or in another currency)
+need columns that the payment mart does not have, so they are on the temporary view
+`invoice_payment_checks`, one row per payment, which feeds that mart. The event log reports
+their counts under the flow of the mart, with the view as `dataset` (checked on `dev`,
+2026-11-28). Counts exist only for the updates that refresh the flow, not for a `NO_OP`.
+
+**Time zone guard.** The temporary view `session_time_zone_guard` returns
+`current_timezone()` and has the only expectation that fails an update
+(`expect_or_fail`, `tz = 'UTC'`). On `dev` (2026-11-28):
+- The pipeline applies the setting. Deployed without it, the update failed with
+  `{"tz":"Etc/UTC"}`, the serverless default, and the other two marts were skipped. So the name
+  is compared on purpose: `Etc/UTC` has the same clock but means that the setting did not
+  arrive.
+- **A view that no table reads is not evaluated.** The first version of the guard, read by
+  nothing, had no expectation results at all. `fct_spend` therefore cross joins its one row and
+  drops the column; the other marts read `fct_spend`, so they come after the guard.
+- **Limit: the guard runs when `fct_spend` is refreshed, not in every update.** In an update
+  that planned `fct_spend` as `NO_OP`, there was no guard result. `fct_spend` is the only mart
+  that takes the day of a timestamp, and a `NO_OP` calculates nothing.
+
+**Refresh type.** The event log (`event_type = 'planning_information'`) shows how each
+materialized view was refreshed. On `dev` (2026-11-28) no incremental refresh happened. The
+updates that created the views or ran changed code recomputed them completely. In an update
+without new data and with unchanged code, `fct_spend` and `spend_by_category_month` were
+`NO_OP` and `supplier_payment_performance` was recomputed completely. Reasons that the engine
+gave against an incremental refresh include `EXPECTATIONS_NOT_SUPPORTED` (`fct_spend`, and
+`supplier_payment_performance`, which reads the view with the payment checks),
+`FINGERPRINT_UNAVAILABLE` (`supplier_payment_performance`) and
+`INCREMENTAL_PLAN_REJECTED_BY_COST_MODEL` (`spend_by_category_month`). An update that loads a
+new delta into existing views was not observed. The results do not depend on the refresh type,
+and at this size a complete recompute is cheap.
 
 ## 6. Operational tables (`ops`, written by the `reconcile` task)
 

@@ -1,5 +1,5 @@
 # The only pipeline of the project: Free Edition allows one active pipeline per type.
-# It will hold all layers; so far bronze and silver.
+# It holds all layers: bronze, silver and gold.
 resources:
   pipelines:
     procurement_pipeline:
@@ -17,6 +17,8 @@ resources:
             path: ../src/procurement/pipeline/bronze.py
         - file:
             path: ../src/procurement/pipeline/silver.py
+        - file:
+            path: ../src/procurement/pipeline/gold.py
 
       environment:
         dependencies:
@@ -27,3 +29,7 @@ resources:
         procurement.sources_path: ${workspace.file_path}/conf/sources.yml
         procurement.landing_path: /Volumes/${var.catalog}/${var.schema_prefix}ops/landing
         procurement.silver_schema: ${var.catalog}.${var.schema_prefix}silver
+        procurement.gold_schema: ${var.catalog}.${var.schema_prefix}gold
+        # Gold compares SCD-2 timestamps with business dates by day, which depends on the time
+        # zone. UTC is the serverless default; set here so that it does not depend on it.
+        spark.sql.session.timeZone: UTC

@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from procurement.ops.setup import SCHEMAS, VOLUMES
+from procurement.pipeline.marts import SESSION_TIME_ZONE
 
 ROOT = Path(__file__).parents[2]
 RESOURCES = ROOT / "resources"
@@ -63,7 +64,20 @@ def test_code_and_definition_use_the_same_configuration_keys(pipeline):
         for key in re.findall(r'spark\.conf\.get\("([^"]+)"\)', path.read_text(encoding="utf-8"))
     }
 
-    assert read == set(pipeline["configuration"])
+    # `spark.*` entries are settings for the engine; the code does not read them.
+    assert read == {key for key in pipeline["configuration"] if not key.startswith("spark.")}
+
+
+def test_every_layer_is_a_source_file_of_the_pipeline(pipeline):
+    assert [path.name for path in source_files(pipeline)] == ["bronze.py", "silver.py", "gold.py"]
+
+
+def test_the_session_time_zone_is_pinned_to_the_one_of_the_local_tests(pipeline):
+    assert SESSION_TIME_ZONE == "UTC"
+    assert pipeline["configuration"]["spark.sql.session.timeZone"] == SESSION_TIME_ZONE
+    assert [key for key in pipeline["configuration"] if key.startswith("spark.")] == [
+        "spark.sql.session.timeZone"
+    ]
 
 
 def test_sources_file_is_part_of_the_uploaded_project(pipeline):
@@ -86,6 +100,14 @@ def test_publishes_to_the_silver_schema_of_the_target(pipeline, target, prefix):
     silver = pipeline["configuration"]["procurement.silver_schema"]
 
     assert resolve(silver, target) == f"procurement.{prefix}silver"
+
+
+@pytest.mark.parametrize(("target", "prefix"), [("dev", "dev_"), ("prod", "")])
+def test_publishes_to_the_gold_schema_of_the_target(pipeline, target, prefix):
+    assert "gold" in SCHEMAS
+    gold = pipeline["configuration"]["procurement.gold_schema"]
+
+    assert resolve(gold, target) == f"procurement.{prefix}gold"
 
 
 @pytest.mark.parametrize("target", ["dev", "prod"])
