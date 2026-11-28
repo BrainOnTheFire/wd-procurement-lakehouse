@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+  # cd.yml runs these checks again before it deploys.
+  workflow_call:
 
 permissions:
   contents: read

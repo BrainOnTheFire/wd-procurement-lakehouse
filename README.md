@@ -197,3 +197,7 @@ after a deploy that no update has run yet. Check also that the update succeeded
 [ci.yml](.github/workflows/ci.yml) runs on every pull request: ruff, pytest and
 `databricks bundle validate` for both targets. It needs the repository secrets `DATABRICKS_HOST`
 and `DATABRICKS_TOKEN`.
+
+[cd.yml](.github/workflows/cd.yml) runs on a push to `main`, except a docs-only one: the same
+checks, then it deploys `prod`, runs `setup`, `procurement_ingest` and the `smoke` job
+([how it works](docs/architecture.md#continuous-deployment)).

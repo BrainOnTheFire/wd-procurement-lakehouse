@@ -1,0 +1,95 @@
+# Deploys prod and checks it (docs/architecture.md, "Continuous deployment").
+# prod shares one Free Edition workspace, and its quota, with dev.
+name: CD
+
+on:
+  push:
+    branches: [main]
+    # Only when every changed file matches: a docs-only merge uses no quota.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  # By hand, from main: to deploy again, or to unpause the trigger for a demo.
+  workflow_dispatch:
+    inputs:
+      trigger_pause_status:
+        description: File arrival trigger of prod. The next deploy pauses it again.
+        type: choice
+        default: PAUSED
+        options:
+          - PAUSED
+          - UNPAUSED
+
+permissions:
+  contents: read
+
+# One deploy at a time. A running one is not cancelled: that could leave prod half deployed.
+# GitHub keeps only one waiting run, so a newer one replaces it, whatever its input.
+concurrency:
+  group: cd-prod
+  cancel-in-progress: false
+
+jobs:
+  # Again on main: the merged result can differ from what the pull request tested.
+  checks:
+    uses: ./.github/workflows/ci.yml
+    secrets: inherit
+
+  deploy:
+    name: Deploy and smoke prod
+    needs: checks
+    # A run by hand can be started on any branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Ends this job only: a Databricks run that already started goes on.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # The deploy builds the wheel with `uv build`.
+      - uses: astral-sh/setup-uv@v10.4.0
+
+      - uses: databricks/setup-cli@v1.28.0
+        with:
+          version: 1.28.0
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      # No --auto-approve: a deploy that would delete or recreate a resource fails.
+      - name: Deploy
+        run: databricks bundle deploy -t prod --var "ingest_trigger_pause_status=$PAUSE_STATUS"
+        env:
+          PAUSE_STATUS: ${{ inputs.trigger_pause_status || 'PAUSED' }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+      # Creates what is missing; changes nothing that exists.
+      - name: Set up
+        run: databricks bundle run setup -t prod
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+      # One run, also while the trigger is paused. It loads only new files; CD adds none.
+      - name: Ingest
+        run: databricks bundle run procurement_ingest -t prod
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+      - name: Read the hash of the deployed package
+        id: package
+        run: |
+          hash="$(uv run --locked python -m procurement.ops.deployed_package --target prod)"
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+      - name: Smoke
+        run: databricks bundle run smoke -t prod --params "expected_content_hash=$EXPECTED_HASH"
+        env:
+          EXPECTED_HASH: ${{ steps.package.outputs.hash }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}

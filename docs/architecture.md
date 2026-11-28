@@ -38,7 +38,9 @@ Defined in [jobs.yml](../resources/jobs.yml).
   the variable also works on `dev`. A run started by hand works whether paused or not.
 - **The cost on `prod`:** reacting to arriving files is what the job is for, but there too it does
   so only after such a deploy. A run started by hand is exactly one run, as long as nothing writes
-  to the landing Volume while the trigger is on. `prod` is not deployed yet.
+  to the landing Volume while the trigger is on. For `prod`,
+  [CD](#continuous-deployment) can be started by hand with the trigger on. `prod` is not deployed
+  yet.
 - **Run status:** Databricks judges a job run by its
   [leaf tasks](https://docs.databricks.com/aws/en/jobs/monitor). If `notify_on_failure`
   succeeded after a failed task, the run would be "Succeeded with failures", which
@@ -597,7 +599,7 @@ Checked on `dev` (2026-11-28) with two builds of one commit, both with uncommitt
 The job `smoke` ([jobs.yml](../resources/jobs.yml)) says whether a deployed target is healthy
 ([smoke_checks.py](../src/procurement/ops/smoke_checks.py)). It runs after a `procurement_ingest`
 run, takes the expected content hash as a job parameter, only reads tables, and has no trigger.
-All checks run, and the task fails if any of them does. CD is meant to run it (stage 9). A
+All checks run, and the task fails if any of them does. [CD](#continuous-deployment) runs it. A
 `procurement_ingest` run without new files checks no file, so its success says little about the
 tables.
 
@@ -613,9 +615,46 @@ tables.
 - **Not a data test:** values, SCD-2 history and the point-in-time join are covered by the stage
   checks in [tests/integration/](../tests/integration/).
 - **Hash limit:** after a deploy with unchanged package files the hash check can pass on the row of
-  an earlier update. The row's `recorded_at` is printed and not checked, because whether an update
-  without new data refreshes it has not been verified.
-- **Tested locally only** until a run on a deployed target is recorded here.
+  an earlier update. The row's `recorded_at` is printed and not checked.
+
+Checked on `dev` (2026-11-28, day 0 to delta 8): a deploy, a `procurement_ingest` run without new
+files (succeeded, 287 s, 0 files checked), then `smoke` (succeeded, 45 s): the hash matched, 10
+bronze tables held 6366 rows, `fct_spend` had 432 rows for 432 silver invoices, and the 68 rows
+of `ingestion_log` had no mismatch. The trigger stayed paused. A failing `smoke` run has not been
+tried on Databricks.
+
+**`recorded_at`:** that update replaced the row of 12:31:14 UTC with one of 13:36:37, but it also
+ran changed package code. The event log shows a complete recompute of `pipeline_package` in every
+update of that day since 11:23, among them four (12:06 to 12:29) that ran the same build as the
+update before them, as the build time in the row implies. All four loaded new files. An update
+with both unchanged code and no new files has not been observed.
+
+### Continuous deployment
+
+[cd.yml](../.github/workflows/cd.yml) deploys `prod` after a push to `main`, unless the push
+changes only Markdown files and `docs/`. It can also be started by hand on `main`.
+
+1. The [CI](../.github/workflows/ci.yml) checks run again on the merged code.
+2. `bundle deploy -t prod`, without `--auto-approve`: a deploy that would delete or recreate a
+   resource is meant to fail.
+3. `setup`, which creates only what is missing. It does not migrate a table whose columns changed.
+4. One `procurement_ingest` run. CD writes no files, so it loads only what is new.
+5. The expected hash of the deployed wheel, then [`smoke`](#smoke-checks) with it.
+
+- **Data:** CD generates none. Before its first run, `prod` has to be set up and day 0 loaded
+  once by hand: bronze needs every source folder.
+- **Trigger:** a deploy after a push pauses it. A run by hand takes `trigger_pause_status`;
+  with `UNPAUSED` it still runs all the steps, and the next deploy pauses the trigger again.
+- **No rollback:** if a later step fails, the new version stays deployed. Revert the commit and
+  merge again.
+- **One deploy at a time:** the concurrency group covers this workflow only, not a deploy or a
+  run from a developer machine.
+- **Shared workspace:** `dev` and `prod` share the quota, and Free Edition allows one active
+  pipeline per type, so do not run a `dev` update during CD.
+- **Credentials:** the repository secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN` (PLAN.md, D3).
+  The token's user owns what CD deploys, and receives the failure emails of its job runs.
+- **Not verified:** the workflow has not run yet. In particular, that `bundle run` exits with an
+  error for a failed job run, which every step after the deploy relies on, has not been tried.
 
 ## 7. Re-runs and idempotency
 
