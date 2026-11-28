@@ -627,8 +627,12 @@ A second `smoke` run got a wrong hash: only `package` was reported as failed, th
 **`recorded_at`:** that update replaced the row of 12:31:14 UTC with one of 13:36:37, but it also
 ran changed package code. The event log shows a complete recompute of `pipeline_package` in every
 update of that day since 11:23, among them four (12:06 to 12:29) that ran the same build as the
-update before them, as the build time in the row implies. All four loaded new files. An update
-with both unchanged code and no new files has not been observed.
+update before them, as the build time in the row implies. All four loaded new files.
+
+On `prod`, the update of the [first CD run](#first-cd-run) had the same package files as the update
+before it and no new files, and it rewrote the row (13:59:55 to 14:22:33 UTC). It was the first
+update after a new deploy, whose build time and git sha are part of the query of the row. An
+update without a deploy in between and without new files has not been observed.
 
 ### Continuous deployment
 
@@ -654,9 +658,25 @@ changes only Markdown files and `docs/`. It can also be started by hand on `main
   pipeline per type, so do not run a `dev` update during CD.
 - **Credentials:** the repository secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN` (PLAN.md, D3).
   The token's user owns what CD deploys, and receives the failure emails of its job runs.
-- **Not verified:** the workflow has not run yet, so nothing is known about a deploy from a GitHub
-  runner with these secrets. That `bundle run` exits with an error for a failed job run, which the
-  steps rely on, was tried once, from a developer machine ([smoke checks](#smoke-checks)).
+- **Not verified:** a CD run started by hand, and a failed CD run. That `bundle run` exits with an
+  error for a failed job run, which the steps rely on, was tried once, from a developer machine
+  ([smoke checks](#smoke-checks)).
+
+### First CD run
+
+On 2026-11-28, the merge of pull request #11 to `main` (commit `bf91424`) started CD. Checks,
+deploy, setup, ingest, hash and smoke succeeded; the deploy job took 6 min 35 s.
+
+| `smoke` check | Result |
+|---|---|
+| `package` | OK: the hash of the [first deploy](#first-prod-deploy), `recorded_at` 14:22:33 UTC, written during this run |
+| `bronze` | OK: 10 tables, 5705 rows |
+| `fct_spend` | OK: 400 rows, 400 distinct invoice ids, 400 silver invoices |
+| `ingestion_log` | OK: 10 files, no mismatch |
+
+The row and file counts equal those after the first `prod` deploy, so no new data was loaded. The
+`smoke` job had the ID that the deploy from the developer machine had created: CD updated the same
+resources.
 
 ### First `prod` deploy
 

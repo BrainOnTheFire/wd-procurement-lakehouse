@@ -325,7 +325,8 @@ it. **What was deployed before that step stays deployed.**
 - **Careful with re-running an old CD run:** it deploys the commit of that run, which can be older
   than what is in `prod`.
 
-**Tried:** one successful CD run after a push to `main` (2026-11-28, 6 min 35 s). **No CD run has
+**Tried:** one successful CD run after a push to `main`
+([2026-11-28](architecture.md#first-cd-run), 6 min 35 s). **No CD run has
 failed**, none has been started by hand, and no revert has been tried. The actions for quota,
 approval, token and concurrent updates come from the design and the tools' documentation, not from
 an incident.
