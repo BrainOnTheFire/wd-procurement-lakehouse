@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1000" width="1500" height="1000" font-family="Inter, 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" role="img" aria-labelledby="title desc" xmlns:c2pa="http://c2pa.org/manifest">
+<title id="title">wd-procurement-lakehouse data model</title>
+<desc id="desc">Silver tables of ten synthetic procurement sources: reference data (SCD-1), dimensions (SCD-2 with AUTO CDC), facts (SCD-1, purchase order lines exploded from the order), and three gold materialized views. Arrows point from a foreign key to the referenced table. fct_spend joins the supplier version valid on invoice_date and the cost center version valid on order_date.</desc>
+<defs>
+<linearGradient id="g_job" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f5f3ff"/><stop offset="1" stop-color="#ede9fe"/></linearGradient>
+<linearGradient id="g_bronze" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffbeb"/><stop offset="1" stop-color="#fef3c7"/></linearGradient>
+<linearGradient id="g_valid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2ff"/><stop offset="1" stop-color="#e0e7ff"/></linearGradient>
+<linearGradient id="g_silver" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eff6ff"/><stop offset="1" stop-color="#dbeafe"/></linearGradient>
+<linearGradient id="g_quar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fef2f2"/><stop offset="1" stop-color="#fee2e2"/></linearGradient>
+<linearGradient id="g_gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fefce8"/><stop offset="1" stop-color="#fef08a"/></linearGradient>
+<linearGradient id="g_store" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8fafc"/><stop offset="1" stop-color="#e2e8f0"/></linearGradient>
+<linearGradient id="g_ci" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0fdfa"/><stop offset="1" stop-color="#ccfbf1"/></linearGradient>
+<linearGradient id="g_ext" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ecfdf5"/><stop offset="1" stop-color="#d1fae5"/></linearGradient>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/></filter>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+<marker id="arrow_d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="1499" height="999" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+<text x="36" y="50" font-size="26" fill="#0f172a" font-weight="700" text-anchor="start">Data model: silver and gold</text>
+<text x="36" y="78" font-size="14" fill="#64748b" font-weight="normal" text-anchor="start">10 synthetic sources · 4 formats · SCD-1 / SCD-2 via AUTO CDC · point-in-time joins in gold</text>
+<line x1="36" y1="98" x2="1464" y2="98" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="30" y="125" width="270" height="465" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="48" y="151" font-size="13" fill="#475569" font-weight="700" text-anchor="start">Reference  ·  SCD-1</text>
+<rect x="330" y="125" width="300" height="670" rx="16" fill="#f9fbff" stroke="#60a5fa" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="348" y="151" font-size="13" fill="#1d4ed8" font-weight="700" text-anchor="start">Dimensions  ·  SCD-2</text>
+<rect x="680" y="125" width="320" height="670" rx="16" fill="#fbfbff" stroke="#818cf8" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="698" y="151" font-size="13" fill="#4338ca" font-weight="700" text-anchor="start">Facts  ·  SCD-1</text>
+<rect x="1050" y="125" width="420" height="670" rx="16" fill="#fffef5" stroke="#eab308" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="1068" y="151" font-size="13" fill="#a16207" font-weight="700" text-anchor="start">Gold  ·  materialized views</text>
+<rect x="50" y="165" width="230" height="100" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="62" y="179" width="4" height="72" rx="2" fill="#475569"/>
+<text x="78" y="195" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">currency</text>
+<text x="78" y="217" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">CSV</text>
+<text x="78" y="235" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK currency_code</text>
+<rect x="50" y="295" width="230" height="110" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="62" y="309" width="4" height="82" rx="2" fill="#475569"/>
+<text x="78" y="325" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">payment_terms</text>
+<text x="78" y="347" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">CSV</text>
+<text x="78" y="365" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK payment_terms_code</text>
+<text x="78" y="383" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">due_days</text>
+<rect x="50" y="435" width="230" height="130" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="62" y="449" width="4" height="102" rx="2" fill="#475569"/>
+<text x="78" y="465" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">exchange_rate</text>
+<text x="78" y="487" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">CSV · daily rates</text>
+<text x="78" y="505" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK rate_date +</text>
+<text x="78" y="523" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">   currency_code</text>
+<text x="78" y="541" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">rate_to_usd</text>
+<rect x="355" y="165" width="250" height="120" rx="12" fill="url(#g_silver)" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="367" y="179" width="4" height="92" rx="2" fill="#2563eb"/>
+<text x="383" y="195" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">spend_category</text>
+<text x="383" y="217" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">CSV · 3-level hierarchy</text>
+<text x="383" y="235" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK category_id</text>
+<text x="383" y="253" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">↺ parent_category_id</text>
+<rect x="355" y="330" width="250" height="150" rx="12" fill="url(#g_silver)" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="367" y="344" width="4" height="122" rx="2" fill="#2563eb"/>
+<text x="383" y="360" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">supplier</text>
+<text x="383" y="382" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">CSV</text>
+<text x="383" y="400" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK supplier_id</text>
+<text x="383" y="418" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">H: terms, category, status,</text>
+<text x="383" y="436" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">   name, address, currency</text>
+<text x="383" y="454" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">email change: no new version</text>
+<rect x="355" y="525" width="250" height="120" rx="12" fill="url(#g_silver)" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="367" y="539" width="4" height="92" rx="2" fill="#2563eb"/>
+<text x="383" y="555" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">cost_center</text>
+<text x="383" y="577" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">JSON (nested owner)</text>
+<text x="383" y="595" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK cost_center_id</text>
+<text x="383" y="613" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">↺ parent_cost_center_id</text>
+<rect x="355" y="680" width="250" height="95" rx="12" fill="url(#g_silver)" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="367" y="694" width="4" height="67" rx="2" fill="#2563eb"/>
+<text x="383" y="710" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">location</text>
+<text x="383" y="732" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">JSON array</text>
+<text x="383" y="750" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK location_id</text>
+<rect x="705" y="165" width="270" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="717" y="179" width="4" height="92" rx="2" fill="#4f46e5"/>
+<text x="733" y="195" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">purchase_order</text>
+<text x="733" y="217" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">JSON Lines, nested lines</text>
+<text x="733" y="235" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK po_id</text>
+<text x="733" y="253" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">total_amount = Σ lines</text>
+<rect x="705" y="330" width="270" height="128" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="717" y="344" width="4" height="100" rx="2" fill="#4f46e5"/>
+<text x="733" y="360" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">purchase_order_line</text>
+<text x="733" y="382" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">explode(lines)</text>
+<text x="733" y="400" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK po_id + line_no</text>
+<text x="733" y="418" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">spend_category_id →</text>
+<text x="733" y="436" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">   spend_category</text>
+<rect x="705" y="495" width="270" height="125" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="717" y="509" width="4" height="97" rx="2" fill="#4f46e5"/>
+<text x="733" y="525" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">supplier_invoice</text>
+<text x="733" y="547" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">XML, PascalCase → snake_case</text>
+<text x="733" y="565" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK invoice_id</text>
+<text x="733" y="583" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">po_id optional</text>
+<rect x="705" y="675" width="270" height="100" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="717" y="689" width="4" height="72" rx="2" fill="#4f46e5"/>
+<text x="733" y="705" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">invoice_payment</text>
+<text x="733" y="727" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">Parquet</text>
+<text x="733" y="745" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK payment_id</text>
+<text x="733" y="763" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">SEQUENCE BY file time</text>
+<rect x="1075" y="165" width="370" height="160" rx="12" fill="url(#g_gold)" stroke="#eab308" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1087" y="179" width="4" height="132" rx="2" fill="#a16207"/>
+<text x="1103" y="195" font-size="15" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">fct_spend</text>
+<text x="1103" y="217" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">grain: one row per invoice</text>
+<text x="1103" y="235" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">supplier as of invoice_date</text>
+<text x="1103" y="253" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">cost_center as of order_date (via PO)</text>
+<text x="1103" y="271" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">payment_terms, exchange_rate → amount_usd</text>
+<text x="1103" y="289" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">invoices of all statuses, left joins</text>
+<rect x="1075" y="410" width="370" height="115" rx="12" fill="url(#g_gold)" stroke="#eab308" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1087" y="424" width="4" height="87" rx="2" fill="#a16207"/>
+<text x="1103" y="440" font-size="15" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">supplier_payment_performance</text>
+<text x="1103" y="462" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">grain: supplier × invoice month</text>
+<text x="1103" y="480" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">days to pay · % paid on time</text>
+<text x="1103" y="498" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">open amount (USD)</text>
+<rect x="1075" y="600" width="370" height="150" rx="12" fill="url(#g_gold)" stroke="#eab308" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1087" y="614" width="4" height="122" rx="2" fill="#a16207"/>
+<text x="1103" y="630" font-size="15" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">spend_by_category_month</text>
+<text x="1103" y="652" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">grain: month × category × cost_center</text>
+<text x="1103" y="670" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">committed: purchase_order_line</text>
+<text x="1103" y="688" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">invoiced: fct_spend</text>
+<text x="1103" y="706" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">rolled up through the 3-level</text>
+<text x="1103" y="724" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">category hierarchy</text>
+<path d="M50,500 L40,500 L40,215 L50,215" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M480,330 L480,285" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="464.9" y="296" width="130.2" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="530" y="311" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">spend_category_id</text>
+<path d="M355,385 L315,385 L315,350 L280,350" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M480,645 L480,680" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="482.7" y="651" width="90.6" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="528" y="666" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">location_id</text>
+<path d="M705,205 L650,205 L650,400 L605,400" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M705,540 L650,540 L650,400 L605,400" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="604.7" y="459" width="90.6" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="650" y="474" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">supplier_id</text>
+<path d="M705,250 L668,250 L668,585 L605,585" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="612.8" y="599" width="110.39999999999999" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="668" y="614" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">cost_center_id</text>
+<path d="M840,330 L840,285" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M975,560 L990,560 L990,225 L975,225" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="964.5" y="409" width="51.0" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="990" y="424" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">po_id</text>
+<path d="M840,675 L840,620" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="843.0" y="637" width="84.0" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="885" y="652" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">invoice_id</text>
+<path d="M975,595 L1025,595 L1025,255 L1075,255" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="999.5" y="299" width="51.0" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="1025" y="314" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">+ PIT</text>
+<path d="M1260,325 L1260,410" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M975,725 L1040,725 L1040,480 L1075,480" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M1445,260 L1458,260 L1458,685 L1445,685" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="30" y="820" width="1440" height="150" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+<text x="50" y="850" font-size="13.5" fill="#0f172a" font-weight="700" text-anchor="start">Legend</text>
+<rect x="50" y="866" width="26" height="14" rx="4" fill="#e2e8f0" stroke="#94a3b8"/>
+<text x="86" y="877" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">reference (SCD-1)</text>
+<rect x="235" y="866" width="26" height="14" rx="4" fill="#dbeafe" stroke="#60a5fa"/>
+<text x="271" y="877" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">dimension (SCD-2)</text>
+<rect x="420" y="866" width="26" height="14" rx="4" fill="#e0e7ff" stroke="#818cf8"/>
+<text x="456" y="877" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">fact (SCD-1)</text>
+<rect x="605" y="866" width="26" height="14" rx="4" fill="#fef08a" stroke="#eab308"/>
+<text x="641" y="877" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">gold mart</text>
+<line x1="790" y1="873" x2="818" y2="873" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="828" y="877" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">FK → referenced table, or source → mart</text>
+<text x="50" y="910" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">PK = business key · H = tracked columns (a change creates a new SCD-2 version with __START_AT / __END_AT) · ↺ = self-reference</text>
+<text x="50" y="930" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">currency_code → currency also from purchase_order, supplier_invoice and invoice_payment; supplier uses default_currency_code (not drawn)</text>
+<text x="50" y="950" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">Every source also has bronze_&lt;source&gt;, silver_&lt;source&gt;_clean and quarantine_&lt;source&gt; (not drawn) · ops tables: see the architecture diagram</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTo2ZTZlZjA1NC0zOWNjLTRhMTMtOGQ3Yi02NmQxMDQ0N2Q1YTcAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaMLvO5g0QCJVTHhYHtKwjrcAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDoyNTk4MzhjMy1hMjc3LTQ5MzEtYTlkZS1jYjFkNmExZjYzM2JscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNoxgfVAaSESw51/l2ORer9QQAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggJmxO3cIdyJlFyxpfJYJOSP0bie9+/QagREwum81k1k+kZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaKKz6mJP3iVIhgmrcwIQV6MAAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYIDm63gcHoq7WEFM4qo45XiCVviJXxOZybRX/4v/DRF4KZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GU91Zmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOjZlNmVmMDU0LTM5Y2MtNGExMy04ZDdiLTY2ZDEwNDQ3ZDVhNy9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOmE4YTdmOTk2LWM0YzEtNDM2ZS05MjZjLWFiZTgxMWQ1M2VkMXJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCAmbE7dwh3ImUXLGl8lgk5I/RuJ7379BqBETC6bzWTWT6JjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggLQDAehuJ0IA9H03c+Jw3OZxcCBabxRYOo3D2x4bhNqyiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFggGRSr5edC8JQA2K+Avk+mvjTIM1yiiQEjb/aErpDwMw50Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQFZ5d3Wh1jQpjqZBsMn8Z7iWYKwswVL1kzjUa5tY4iWal0gvMmjP/7nKUPO1YZXDAkWwhSyd00EAaZ172HaN1LI=</c2pa:manifest></metadata></svg>

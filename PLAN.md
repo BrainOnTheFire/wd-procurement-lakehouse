@@ -52,7 +52,7 @@ wd-procurement-lakehouse/
 ├── hatch_build.py                # build hook: content hash and git state into the wheel
 ├── resources/
 │   ├── pipeline.yml              # procurement_pipeline (serverless, triggered)
-│   └── jobs.yml                  # procurement_ingest (file trigger), generate_data, setup
+│   └── jobs.yml                  # procurement_ingest (file trigger), generate_data, setup, smoke
 ├── conf/
 │   └── sources.yml               # metadata for all 10 sources
 ├── src/procurement/
@@ -74,6 +74,7 @@ wd-procurement-lakehouse/
 │   │   ├── reconcile_queries.py  # per-file counting SQL
 │   │   ├── event_log.py          # expectation metrics from the pipeline event log
 │   │   ├── notify.py             # notify_on_failure task
+│   │   ├── smoke_checks.py       # smoke job: read-only checks of a deployed target
 │   │   ├── merge.py              # MERGE statements of the ops tables
 │   │   └── run_log.py            # run_log rows
 │   ├── generator/                # synthetic data: day0 + delta, bad rows, manifest
@@ -85,7 +86,9 @@ wd-procurement-lakehouse/
 ├── docs/
 │   ├── architecture.md
 │   ├── data_model.md
-│   └── runbook.md                # full refresh, re-run, troubleshooting (later)
+│   ├── runbook.md                # failed runs, re-run, full refresh, trigger, package, CD
+│   ├── demo.md                   # demo script (draft)
+│   └── img/                      # architecture and data model diagrams (SVG)
 └── .github/workflows/
     ├── ci.yml                    # PR: lint, unit tests, bundle validate
     └── cd.yml                    # main: deploy prod, smoke run
@@ -122,7 +125,7 @@ manifest to test against.
 |---|---|---|
 | D1 | Processing engine | ✅ **Hybrid**: Job orchestrates, one Lakeflow Declarative Pipeline holds bronze/silver/gold; Python tasks for reconcile/ops. Manual SCD-2 = optional stage 10 |
 | D2 | Catalog | ✅ dedicated catalog `procurement` (Free Edition allows creating catalogs); created in stage 2, then `databricks.yml` default `catalog` switches from `workspace` to `procurement` |
-| D3 | CI auth to Databricks | ⏳ default: PAT in GitHub secrets `DATABRICKS_HOST`, `DATABRICKS_TOKEN` (alternative: service principal / OAuth if available) |
+| D3 | CI auth to Databricks | ✅ default taken: token in GitHub secrets `DATABRICKS_HOST`, `DATABRICKS_TOKEN`, used by CI and CD (alternative, not tried: service principal / OAuth) |
 | D4 | Late-arriving facts (`UNKNOWN_FK`) | ⏳ default: quarantine only (stretch: re-process quarantined rows on next run). Known cost since stage 6: `invoice.po_id` is checked against silver `purchase_order`, so one bad PO line also quarantines that PO's valid invoices, and they stay there when a corrected PO arrives ([architecture.md §5](docs/architecture.md#5-layers-inside-the-pipeline)) |
 
 ## 7. How to work with Claude Code
@@ -146,5 +149,5 @@ manifest to test against.
 | 7 Pipeline: gold | ✅ done; on `dev` after delta 3, `fct_spend` has 412 invoices: the 20 of `SUP-00019` from before its delta 2 change keep `NET15`, `INV-0000411` has `NET30`, and all [checks](tests/integration/stage7_gold_checks.sql) and the stage 5 and 6 checks are OK. The views were recomputed completely or not at all, never incrementally. The time zone guard runs only when `fct_spend` is refreshed ([architecture.md §5](docs/architecture.md#5-layers-inside-the-pipeline)) |
 | 7a Package freshness | ✅ done; on `dev` pipeline development mode is off, and each of two consecutive deploys ran its new code, on new compute, in an update of 148–158 s (103–114 s on warm compute). The [package check](tests/integration/stage7a_package_checks.sql) was OK after a deploy and update, NOT OK after a deploy without an update, and OK after the next one; the stage 5–7 checks are OK ([how it works](docs/architecture.md#package-record-and-check)) |
 | 8 Job & ops | ✅ done; on `dev` the file arrival trigger on the managed `landing` Volume started deltas 4–8 by itself; the full job reconciled 68 files, failed with `notify_on_failure` on a missing-column file (delta 6) and an empty file (delta 7), and succeeded again on delta 8; the [stage 8 checks](tests/integration/stage8_job_ops_checks.sql) and those of stages 4–7a are OK. Both failed runs sent their email. The trigger is now paused on `dev` by default; `SCHEMA_DRIFT` is tested locally only ([results](docs/architecture.md#checked-on-dev-2026-11-28)) |
-| 9 CD & polish | ⬜ |
+| 9 CD & polish | ✅ done; the merge to `main` deployed `prod` and passed the smoke run ([first CD run](docs/architecture.md#first-cd-run)), after one [bootstrap by hand](docs/architecture.md#first-prod-deploy); the trigger is paused on both targets and `prod` holds day 0. [README](README.md) with both diagrams and the [runbook](docs/runbook.md) are written; whether the README explains the project in < 2 min has not been tried on a reader. The [demo script](docs/demo.md) is a draft, to be refined with a reviewer, and not rehearsed. Full refresh, repair and a failed CD run have not been run |
 | 10 Bonus: manual SCD-2 | ⬜ |

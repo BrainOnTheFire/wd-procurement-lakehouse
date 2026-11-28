@@ -1,39 +1,76 @@
 # wd-procurement-lakehouse
-A pet project on Databricks Free Edition, inspired by a Workday-ADF integration from my professional work: it’s small and illustrative, complete with CI/CD and tests.
 
-All data is synthetic. See [PLAN.md](PLAN.md), [architecture](docs/architecture.md) and
-[data model](docs/data_model.md).
+An incremental **lakehouse on Databricks Free Edition** for a synthetic procurement domain: drop
+files into a Volume, and a job loads them through bronze, silver and gold, keeps dimension history,
+sets bad rows aside with a reason, and reports a bad file by email.
 
-## Getting started
+A pet project on Databricks Free Edition, inspired by a Workday-ADF integration from my professional work: it’s small and illustrative, complete with CI/CD and tests. All data is synthetic.
 
-### Prerequisites
+- **Ingestion:** CSV, JSON (nested), XML and Parquet through Auto Loader, started by a file arrival
+  trigger (paused by default, to save quota).
+- **History:** SCD Type 2 dimensions with `AUTO CDC`; gold joins them **as of the business date**.
+- **Data quality:** one [config file](conf/sources.yml) generates the tables and their rules;
+  rejected rows go to quarantine, and every checked file must satisfy
+  `rows_bronze = rows_silver_clean + rows_quarantined`.
+- **Engineering:** Databricks Asset Bundles, GitHub Actions CI/CD with a smoke check, pytest with
+  local Spark.
 
-- [uv](https://docs.astral.sh/uv/) (installs the Python version from `.python-version`)
-- JDK 17 or newer, for local PySpark tests
-- [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install) (CI uses 1.28.0)
-- A Databricks Free Edition workspace
+## Architecture
 
-### Local development
+![Architecture: GitHub Actions deploys an Asset Bundle to dev and prod. A file arrival trigger starts the job procurement_ingest, which runs one Lakeflow pipeline from bronze to gold, then reconciles each file and sends an email on failure.](docs/img/architecture.svg)
+
+A **job** orchestrates: trigger, conditions, notifications. One **pipeline** moves the data:
+bronze → validated and quarantined rows → silver → gold. Python tasks only observe and report.
+[Design and decisions](docs/architecture.md).
+
+## Data model
+
+![Data model: reference tables, SCD-2 dimensions, fact tables and three gold views, with foreign keys. fct_spend joins the supplier version valid on the invoice date and the cost center version valid on the order date.](docs/img/data_model.svg)
+
+10 source files → 11 silver tables → 3 gold marts. [Columns, rules and metrics](docs/data_model.md).
+
+## Results
+
+Measured on 2026-11-28 on `small` scale data (seed 42). These are single runs on little data, not
+benchmarks.
+
+| What | Where | Result |
+|---|---|---|
+| **Point-in-time join:** a supplier changes its payment terms from `NET15` to `NET30` | dev | its 20 earlier invoices keep `NET15` in `fct_spend`; the invoice from after the change has `NET30` |
+| **SCD-2** after day 0 and 2 deltas | dev | `supplier` has 36 versions of 32 keys; email-only changes added none; a late record went into the history |
+| **Quarantine:** `exchange_rate` in delta 1 | dev | 16 rows → 13 clean, 3 quarantined with the expected reason codes; the duplicate appears once |
+| **Trigger and reconciliation**, day 0 and deltas 1–8 | dev | deltas 4–8 started by the trigger; 68 files reconciled; a file with a missing column and an empty file each failed their run and sent the email; the next delta succeeded |
+| **Backfill** of day 0 | prod | 5705 rows in 10 files, all `LOADED`, in 295 s |
+| **CD** after a merge to `main` | prod | deploy, setup, ingest and smoke succeeded; the deploy job took 6 min 35 s |
+
+**Not verified:** a full refresh and a job repair; updates of the `dev` and `prod` pipelines at the
+same time; the file arrival trigger and the failure email on `prod`; files that arrive during a
+run; the `SCHEMA_DRIFT` file check on Databricks (local tests only); a failed CD run.
+
+## Run it
+
+**You need:** [uv](https://docs.astral.sh/uv/), JDK 17 or newer (local Spark tests), the
+[Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install) (CI uses 1.28.0) and a
+Databricks Free Edition workspace.
+
+### Locally
 
 ```bash
-uv sync                      # create .venv with the package and dev tools
+uv sync                      # .venv with the package and dev tools
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .  # drop --check to apply formatting
+uv run python -m procurement.generator.cli --output data/generated                    # day0
+uv run python -m procurement.generator.cli --output data/generated --run delta --day 1
 ```
 
 `pyspark` is a dev dependency only. Databricks serverless provides Spark, and installing PySpark
 there [breaks the session](https://docs.databricks.com/aws/en/compute/serverless/dependencies),
 so do not move it to the runtime dependencies.
 
-### Data generator
-
-Plain Python (stdlib + pyarrow), no Spark. It writes source files to a local folder:
-
-```bash
-uv run python -m procurement.generator.cli --output data/generated                    # day0
-uv run python -m procurement.generator.cli --output data/generated --run delta --day 1
-```
+The generator is plain Python (stdlib + pyarrow). It writes
+`<source>/<source>_<timestamp>.<ext>` files and a manifest, `expected_rejections.json`, which lists
+every injected defect and its expected outcome. A delta does not need the files of earlier runs.
 
 | Option | Values (default first) |
 |---|---|
@@ -43,161 +80,47 @@ uv run python -m procurement.generator.cli --output data/generated --run delta -
 | `--bad-file` | `none`, `empty`, `missing_column`: one extra bad supplier file |
 | `--manifest-output` | `<output>/_manifest` |
 
-Each run writes `<source>/<source>_<timestamp>.<ext>` files and
-`<manifest-output>/<run>/expected_rejections.json`, which lists every injected defect and its
-expected outcome. A delta does not need the files of earlier runs: it replays them in memory, so
-later days of the `full` scale take noticeably longer.
-
-### Databricks authentication
-
-Log in once; the CLI stores the profile in `~/.databrickscfg`, outside the repo:
+### On Databricks (`dev`)
 
 ```bash
-databricks auth login --host https://<your-workspace-host>
-```
-
-Alternatively, set the `DATABRICKS_HOST` and `DATABRICKS_TOKEN` environment variables.
-If you have several profiles, add `-p <profile>` to the commands below.
-
-### Bundle
-
-```bash
-databricks bundle validate -t dev
-databricks bundle deploy -t dev
-```
-
-`dev` is the default target and uses the schema prefix `dev_`; `prod` uses no prefix.
-The catalog defaults to `procurement`; to use another one, pass `--var="catalog=<name>"` to both
-`deploy` and `run`.
-A deploy builds the project wheel with `uv build` and creates the jobs in
-[resources/jobs.yml](resources/jobs.yml). The build hook ([hatch_build.py](hatch_build.py)) writes
-a hash of the package files and the git state into the wheel
-([the package check](#package-check)).
-
-Run the `setup` job first. It creates whatever is missing of the catalog, the `bronze`, `silver`,
-`gold` and `ops` schemas (with the schema prefix, e.g. `dev_ops`), the `ops.landing` and
-`ops.manifests` Volumes, and the `ops.run_log`, `ops.ingestion_log` and
-`ops.expectation_metrics` tables. Running it again changes nothing. It does not alter an existing table whose columns differ from the code.
-
-```bash
-databricks bundle run setup -t dev
-```
-
-If the workspace does not allow creating a catalog from a job, the run fails with a message saying
-so: create the catalog once in Catalog Explorer (default storage) and run `setup` again.
-
-The `generate_data` job then writes data to the `ops.landing` Volume and manifests to the
-`ops.manifests` Volume:
-
-```bash
-databricks bundle run generate_data -t dev
+databricks auth login --host https://<your-workspace-host>   # stored outside the repo
+databricks bundle deploy -t dev              # builds the wheel, creates the jobs and the pipeline
+databricks bundle run setup -t dev           # catalog, schemas, Volumes, ops tables; safe to repeat
+databricks bundle run generate_data -t dev   # day0 files into the landing Volume
+databricks bundle run procurement_ingest -t dev
 databricks bundle run generate_data -t dev --params run=delta,day=1
-```
-
-### Pipeline
-
-A deploy also creates `procurement_pipeline` ([resources/pipeline.yml](resources/pipeline.yml)),
-a serverless, triggered Lakeflow Declarative Pipeline. Its bronze layer is one streaming table per
-source in [conf/sources.yml](conf/sources.yml), loaded by Auto Loader from `ops.landing/<source>/`.
-Silver covers the reference tables (`currency`, `payment_terms`, `exchange_rate`), the
-dimensions (`location`, `spend_category`, `supplier`, `cost_center`) and the facts
-(`purchase_order` with `purchase_order_line`, `supplier_invoice`, `invoice_payment`): rows that
-pass the checks go to `silver_<source>_clean` and from there, deduplicated by `AUTO CDC`, to the silver table; the
-others go to `quarantine_<source>` with the reason
-([how it works](docs/architecture.md#5-layers-inside-the-pipeline)). The dimensions keep their
-history (SCD Type 2: `__START_AT`, `__END_AT`). Run the pipeline after
-`generate_data`, because every source folder must exist:
-
-```bash
-databricks bundle run procurement_pipeline -t dev
-```
-
-Gold is three materialized views, refreshed by the same update
-([definitions](docs/data_model.md#6-gold-marts)):
-
-| Table | One row per |
-|---|---|
-| `fct_spend` | invoice, with the supplier as of `invoice_date`, the cost center as of the PO's `order_date`, and USD amounts |
-| `supplier_payment_performance` | supplier and invoice month: days to pay, share paid on time, open amount |
-| `spend_by_category_month` | month, category (all levels) and cost center: committed and invoiced spend |
-
-`fct_spend` shows the point-in-time join: an invoice keeps the payment terms that its supplier had
-on the invoice date, also after the supplier changes them
-([the rule](docs/architecture.md#5-layers-inside-the-pipeline)). The expectations on gold data
-only warn. One expectation fails the update: a guard that the session time zone is the pinned
-`UTC`, checked whenever `fct_spend` is refreshed.
-
-**Pipeline development mode is off, also on `dev`.** Warm development compute kept running the
-`procurement` package of its first update after later deploys. The first sign, in stage 6, was an
-`unknown fields` error for a setting that the deployed code supported: apparently a new `conf/`
-read by old code. The `dev` target therefore turns pipeline development mode off:
-updates start more slowly, but run the deployed package
-([evidence and trade-offs](docs/architecture.md#3-unity-catalog-layout)). Do not start a
-development update by hand (`--development=true`, or development mode in the UI).
-
-Each update loads only new files. The SQL checks of the deployed tables are in
-[tests/integration/](tests/integration/).
-
-### Ingest job
-
-`procurement_ingest` ([resources/jobs.yml](resources/jobs.yml)) runs the pipeline and then checks
-it ([how it works](docs/architecture.md#6-operational-tables-ops)):
-
-1. `ingest_pipeline` runs a pipeline update.
-2. `reconcile` checks every new file (`rows_bronze = rows_silver_clean + rows_quarantined`),
-   writes `ops.ingestion_log`, `ops.run_log` and `ops.expectation_metrics`, and fails on a
-   mismatch or a rejected file (empty, missing column, schema drift).
-3. `notify_on_failure` runs after a failure and fails on purpose, so that the run fails and the
-   job sends its failure email to the user who deployed it.
-
-**The file arrival trigger is paused by default on `dev` and `prod`**, to save quota. Start the
-job by hand:
-
-```bash
 databricks bundle run procurement_ingest -t dev
 ```
 
-For a demo or a test, deploy with the trigger on. Then any new file in `ops.landing` starts a run,
-also one that `generate_data` writes:
+- Instead of logging in you can set `DATABRICKS_HOST` and `DATABRICKS_TOKEN`. With several
+  profiles, add `-p <profile>`.
+- `dev` is the default target and uses the schema prefix `dev_`; `prod` uses none. The catalog is
+  `procurement`; for another one, pass `--var="catalog=<name>"` to every `deploy` and `run`. If a
+  job may not create the catalog, create it once in Catalog Explorer and run `setup` again.
+- Load day0 before the first pipeline run: every source folder must exist.
+- The trigger is paused, so you start the job yourself. To let new files start it, see
+  [the runbook](docs/runbook.md#trigger-pause-and-unpause).
+- **Pipeline development mode is off, also on `dev`:** warm compute kept running old package code.
+  Do not start a development update by hand ([why](docs/architecture.md#3-unity-catalog-layout)).
 
-```bash
-databricks bundle deploy -t dev --var ingest_trigger_pause_status=UNPAUSED
-```
+## CI/CD
 
-To see a failing run, add a bad file to a delta that has not been generated yet:
+| Workflow | When | What |
+|---|---|---|
+| [ci.yml](.github/workflows/ci.yml) | every pull request | ruff, pytest, `bundle validate` for both targets |
+| [cd.yml](.github/workflows/cd.yml) | merge to `main` (not for docs only), or by hand | the CI checks again, deploy `prod`, `setup`, one ingest run, the `smoke` job ([how](docs/architecture.md#continuous-deployment)) |
 
-```bash
-databricks bundle run generate_data -t dev --params run=delta,day=9,bad_file=missing_column
-```
+Both need the repository secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN`. `dev` and `prod` share
+one Free Edition workspace: separate schemas, one quota. Before CD's first run, `prod` was
+[loaded once by hand](docs/architecture.md#first-prod-deploy).
 
-Afterwards, pause the trigger again with a normal `databricks bundle deploy -t dev`.
+## More
 
-#### Package check
-
-Did the last update run the deployed package? Each update records the build information of the
-package that it imported in `ops.pipeline_package`. After a deploy and a run:
-
-1. Get the expected hash. The command finds the wheel in the deployed pipeline settings, downloads
-   it and prints the content hash from inside it (add `-p <profile>` if you need one):
-
-   ```bash
-   uv run python -m procurement.ops.deployed_package --target dev
-   ```
-
-2. Run [stage7a_package_checks.sql](tests/integration/stage7a_package_checks.sql) in the SQL editor
-   and give that hash as `:expected_content_hash`. For another target or catalog, change the table
-   name in the file.
-
-`OK` means that the recorded hash is the deployed one. `NOT OK` means that it is not, for example
-after a deploy that no update has run yet. Check also that the update succeeded
-([what the check does not show](docs/architecture.md#package-record-and-check)).
-
-### CI
-
-[ci.yml](.github/workflows/ci.yml) runs on every pull request: ruff, pytest and
-`databricks bundle validate` for both targets. It needs the repository secrets `DATABRICKS_HOST`
-and `DATABRICKS_TOKEN`.
-
-[cd.yml](.github/workflows/cd.yml) runs on a push to `main`, except a docs-only one: the same
-checks, then it deploys `prod`, runs `setup`, `procurement_ingest` and the `smoke` job
-([how it works](docs/architecture.md#continuous-deployment)).
+| Document | Content |
+|---|---|
+| [Architecture](docs/architecture.md) | design, decisions, what was checked on Databricks |
+| [Data model](docs/data_model.md) | sources, columns, quality rules, gold definitions |
+| [Runbook](docs/runbook.md) | failed runs, re-run and repair, `MISMATCH`, full refresh, trigger, package check, CD |
+| [Demo script](docs/demo.md) | **draft**: good delta, bad file, recovery, point-in-time |
+| [tests/integration/](tests/integration/) | SQL checks of the deployed tables |
+| [PLAN.md](PLAN.md) | stages, decisions, status |

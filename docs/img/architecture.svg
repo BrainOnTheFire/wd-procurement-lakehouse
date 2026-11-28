@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1010" width="1500" height="1010" font-family="Inter, 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" role="img" aria-labelledby="title desc" xmlns:c2pa="http://c2pa.org/manifest">
+<title id="title">wd-procurement-lakehouse architecture</title>
+<desc id="desc">GitHub Actions CI and CD deploy a Databricks Asset Bundle to the dev and prod targets. Files land in a Unity Catalog Volume; a file arrival trigger starts the job procurement_ingest, which runs the Lakeflow pipeline (bronze, validation, clean and quarantine, silver with AUTO CDC, gold materialized views), then reconcile writes ops tables and notify_on_failure sends an email when something fails.</desc>
+<defs>
+<linearGradient id="g_job" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f5f3ff"/><stop offset="1" stop-color="#ede9fe"/></linearGradient>
+<linearGradient id="g_bronze" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffbeb"/><stop offset="1" stop-color="#fef3c7"/></linearGradient>
+<linearGradient id="g_valid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2ff"/><stop offset="1" stop-color="#e0e7ff"/></linearGradient>
+<linearGradient id="g_silver" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eff6ff"/><stop offset="1" stop-color="#dbeafe"/></linearGradient>
+<linearGradient id="g_quar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fef2f2"/><stop offset="1" stop-color="#fee2e2"/></linearGradient>
+<linearGradient id="g_gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fefce8"/><stop offset="1" stop-color="#fef08a"/></linearGradient>
+<linearGradient id="g_store" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8fafc"/><stop offset="1" stop-color="#e2e8f0"/></linearGradient>
+<linearGradient id="g_ci" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0fdfa"/><stop offset="1" stop-color="#ccfbf1"/></linearGradient>
+<linearGradient id="g_ext" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ecfdf5"/><stop offset="1" stop-color="#d1fae5"/></linearGradient>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/></filter>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+<marker id="arrow_d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="1499" height="1009" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+<text x="36" y="50" font-size="26" fill="#0f172a" font-weight="700" text-anchor="start">Architecture: incremental procurement lakehouse</text>
+<text x="36" y="78" font-size="14" fill="#64748b" font-weight="normal" text-anchor="start">Databricks Free Edition · Asset Bundles · Lakeflow Declarative Pipeline · file-triggered Job · GitHub Actions CI/CD · synthetic data</text>
+<line x1="36" y1="98" x2="1464" y2="98" stroke="#e2e8f0" stroke-width="1"/>
+<rect x="30" y="125" width="255" height="445" rx="16" fill="#f8fffd" stroke="#5eead4" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="48" y="151" font-size="13" fill="#0f766e" font-weight="700" text-anchor="start">GitHub Actions</text>
+<rect x="48" y="165" width="219" height="128" rx="12" fill="url(#g_ci)" stroke="#2dd4bf" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="60" y="179" width="4" height="100" rx="2" fill="#0d9488"/>
+<text x="76" y="195" font-size="15" fill="#0f172a" font-weight="700">ci.yml</text>
+<text x="76" y="217" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">on pull request</text>
+<text x="76" y="235" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">ruff · pytest</text>
+<text x="76" y="253" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">bundle validate dev + prod</text>
+<rect x="48" y="320" width="219" height="212" rx="12" fill="url(#g_ci)" stroke="#2dd4bf" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="60" y="334" width="4" height="184" rx="2" fill="#0d9488"/>
+<text x="76" y="350" font-size="15" fill="#0f172a" font-weight="700">cd.yml</text>
+<text x="76" y="372" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">on merge to main</text>
+<text x="76" y="390" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">1  rerun ci checks</text>
+<text x="76" y="408" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">2  bundle deploy -t prod</text>
+<text x="76" y="426" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">3  run setup</text>
+<text x="76" y="444" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">4  run procurement_ingest</text>
+<text x="76" y="462" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">5  run smoke with the</text>
+<text x="76" y="480" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">   deployed package hash</text>
+<rect x="30" y="600" width="255" height="110" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="42" y="614" width="4" height="82" rx="2" fill="#475569"/>
+<text x="58" y="630" font-size="15" fill="#0f172a" font-weight="700">Developer laptop</text>
+<text x="58" y="652" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">Claude Code · uv · Databricks CLI</text>
+<text x="58" y="670" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">bundle deploy -t dev</text>
+<rect x="318" y="125" width="945" height="860" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="336" y="151" font-size="13" fill="#475569" font-weight="700" text-anchor="start">Databricks Free Edition  ·  serverless  ·  Unity Catalog `procurement`</text>
+<path d="M267,432 L318,432" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="246.7" y="401" width="90.6" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="292" y="416" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">deploy prod</text>
+<path d="M285,655 L318,655" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow_d)"/>
+<rect x="258.0" y="624" width="84.0" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="300" y="639" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">deploy dev</text>
+<rect x="340" y="162" width="905" height="128" rx="16" fill="#fcfbff" stroke="#a78bfa" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="358" y="188" font-size="13" fill="#6d28d9" font-weight="700" text-anchor="start">Job  procurement_ingest  ·  one run at a time</text>
+<rect x="360" y="200" width="170" height="70" rx="35" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<text x="445" y="228" font-size="13.5" fill="#0f172a" font-weight="700" text-anchor="middle">file arrival trigger</text>
+<text x="445" y="248" font-size="12" fill="#475569" font-weight="normal" text-anchor="middle">PAUSED by default</text>
+<rect x="565" y="200" width="175" height="70" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="577" y="214" width="4" height="42" rx="2" fill="#7c3aed"/>
+<text x="593" y="230" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">ingest_pipeline</text>
+<text x="593" y="252" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">pipeline update</text>
+<rect x="775" y="200" width="185" height="70" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="787" y="214" width="4" height="42" rx="2" fill="#7c3aed"/>
+<text x="803" y="230" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">reconcile</text>
+<text x="803" y="252" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">run_if ALL_DONE</text>
+<rect x="995" y="200" width="232" height="70" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1007" y="214" width="4" height="42" rx="2" fill="#7c3aed"/>
+<text x="1023" y="230" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">notify_on_failure</text>
+<text x="1023" y="252" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">AT_LEAST_ONE_FAILED</text>
+<path d="M530,235 L565,235" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M740,235 L775,235" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M960,235 L995,235" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="1285" y="125" width="190" height="190" rx="16" fill="#f7fefb" stroke="#6ee7b7" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="1303" y="151" font-size="13" fill="#047857" font-weight="700" text-anchor="start">External</text>
+<rect x="1300" y="190" width="160" height="100" rx="12" fill="url(#g_ext)" stroke="#34d399" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1312" y="204" width="4" height="72" rx="2" fill="#059669"/>
+<text x="1328" y="220" font-size="15" fill="#0f172a" font-weight="700">Email</text>
+<text x="1328" y="242" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">failure alert to</text>
+<text x="1328" y="260" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">the deploying user</text>
+<path d="M1227,235 L1300,235" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="340" y="320" width="165" height="118" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="352" y="334" width="4" height="90" rx="2" fill="#7c3aed"/>
+<text x="368" y="350" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">generate_data</text>
+<text x="368" y="372" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">day0 + delta N</text>
+<text x="368" y="390" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">bad rows injected</text>
+<text x="368" y="408" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">+ manifest</text>
+<path d="M340,490 L340,596 A82.5,12 0 0 0 505,596 L505,490" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<ellipse cx="422.5" cy="490" rx="82.5" ry="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="422.5" y="524" font-size="14.5" fill="#0f172a" font-weight="700" text-anchor="middle">Volume landing</text>
+<text x="422.5" y="546" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="middle">CSV · JSON</text>
+<text x="422.5" y="564" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="middle">XML · Parquet</text>
+<path d="M422,438 L422,478" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M340,560 L328,560 L328,235 L360,235" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow_d)"/>
+<rect x="338.9" y="289" width="64.19999999999999" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="371" y="304" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">watches</text>
+<rect x="528" y="318" width="717" height="392" rx="16" fill="#fbfbff" stroke="#818cf8" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="546" y="344" font-size="13" fill="#4338ca" font-weight="700" text-anchor="start">Lakeflow Declarative Pipeline  ·  serverless  ·  triggered</text>
+<path d="M652,270 L652,318" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="660.7" y="285" width="90.6" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="706" y="300" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">runs update</text>
+<rect x="548" y="410" width="150" height="130" rx="12" fill="url(#g_bronze)" stroke="#fbbf24" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="560" y="424" width="4" height="102" rx="2" fill="#d97706"/>
+<text x="576" y="440" font-size="15" fill="#0f172a" font-weight="700">BRONZE</text>
+<text x="576" y="462" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">10 streaming tables</text>
+<text x="576" y="480" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">Auto Loader</text>
+<text x="576" y="498" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">+ file metadata</text>
+<rect x="728" y="410" width="152" height="130" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="740" y="424" width="4" height="102" rx="2" fill="#4f46e5"/>
+<text x="756" y="440" font-size="15" fill="#0f172a" font-weight="700">validation</text>
+<text x="756" y="462" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">try_cast types</text>
+<text x="756" y="480" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">rules, reason_code</text>
+<text x="756" y="498" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">FK flags</text>
+<rect x="908" y="362" width="150" height="88" rx="12" fill="url(#g_silver)" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="920" y="376" width="4" height="60" rx="2" fill="#2563eb"/>
+<text x="936" y="392" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">silver_*_clean</text>
+<text x="936" y="414" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">expect_all_or_drop</text>
+<rect x="908" y="502" width="150" height="88" rx="12" fill="url(#g_quar)" stroke="#f87171" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="920" y="516" width="4" height="60" rx="2" fill="#dc2626"/>
+<text x="936" y="532" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">quarantine_*</text>
+<text x="936" y="554" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">reason_code</text>
+<text x="936" y="572" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">+ reason_detail</text>
+<rect x="1082" y="352" width="148" height="120" rx="12" fill="url(#g_silver)" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1094" y="366" width="4" height="92" rx="2" fill="#2563eb"/>
+<text x="1110" y="382" font-size="15" fill="#0f172a" font-weight="700">SILVER</text>
+<text x="1110" y="404" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">AUTO CDC</text>
+<text x="1110" y="422" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">SCD-1 ref + facts</text>
+<text x="1110" y="440" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">SCD-2 dimensions</text>
+<rect x="1082" y="526" width="148" height="150" rx="12" fill="url(#g_gold)" stroke="#eab308" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1094" y="540" width="4" height="122" rx="2" fill="#a16207"/>
+<text x="1110" y="556" font-size="15" fill="#0f172a" font-weight="700">GOLD</text>
+<text x="1110" y="578" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">materialized views</text>
+<text x="1110" y="596" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">fct_spend (PIT)</text>
+<text x="1110" y="614" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">supplier payments</text>
+<text x="1110" y="632" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">spend by category</text>
+<path d="M505,543 L526,543 L526,475 L548,475" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="544.7" y="381" width="90.6" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="590" y="396" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">Auto Loader</text>
+<path d="M698,475 L728,475" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M880,445 L894,445 L894,406 L908,406" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M880,505 L894,505 L894,546 L908,546" fill="none" stroke="#dc2626" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M1058,406 L1082,406" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M1156,472 L1156,526" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<path d="M700,802 L700,928 A150.0,12 0 0 0 1000,928 L1000,802" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<ellipse cx="850.0" cy="802" rx="150.0" ry="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="850.0" y="836" font-size="14.5" fill="#0f172a" font-weight="700" text-anchor="middle">ops schema</text>
+<text x="850.0" y="858" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="middle">ingestion_log · run_log</text>
+<text x="850.0" y="876" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="middle">expectation_metrics</text>
+<text x="850.0" y="894" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="middle">pipeline_package</text>
+<path d="M910,270 L910,303 L1254,303 L1254,765 L950,765 L950,792" fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<rect x="1094.8" y="754" width="110.39999999999999" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="1150" y="769" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">MERGE per file</text>
+<path d="M760,710 L760,790" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow_d)"/>
+<rect x="624.8" y="739" width="110.39999999999999" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="680" y="754" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">package record</text>
+<rect x="340" y="760" width="175" height="90" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="352" y="774" width="4" height="62" rx="2" fill="#7c3aed"/>
+<text x="368" y="790" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">setup</text>
+<text x="368" y="812" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">schemas · Volumes</text>
+<text x="368" y="830" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">ops tables</text>
+<rect x="340" y="872" width="175" height="90" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="352" y="886" width="4" height="62" rx="2" fill="#7c3aed"/>
+<text x="368" y="902" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">smoke</text>
+<text x="368" y="924" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">4 read-only checks</text>
+<text x="368" y="942" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">after each deploy</text>
+<path d="M515,917 L700,880" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 5" marker-end="url(#arrow_d)"/>
+<rect x="584.5" y="901" width="51.0" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="610" y="916" font-size="11.5" fill="#334155" font-weight="normal" text-anchor="middle">reads</text>
+<rect x="1040" y="800" width="200" height="142" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1052" y="814" width="4" height="114" rx="2" fill="#475569"/>
+<text x="1068" y="830" font-size="15" fill="#0f172a" font-weight="700">Targets</text>
+<text x="1068" y="852" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">dev  → dev_* schemas</text>
+<text x="1068" y="870" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">prod → bronze … ops</text>
+<text x="1068" y="888" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">same catalog</text>
+<text x="1068" y="906" font-size="12.5" fill="#475569" font-weight="normal" text-anchor="start">trigger PAUSED on both</text>
+<rect x="30" y="745" width="255" height="240" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+<text x="48" y="773" font-size="13.5" fill="#0f172a" font-weight="700" text-anchor="start">Legend</text>
+<rect x="48" y="791" width="26" height="14" rx="4" fill="#ede9fe" stroke="#a78bfa"/>
+<text x="84" y="802" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">Databricks Job / task</text>
+<rect x="48" y="813" width="26" height="14" rx="4" fill="#fef3c7" stroke="#fbbf24"/>
+<text x="84" y="824" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">Bronze (raw)</text>
+<rect x="48" y="835" width="26" height="14" rx="4" fill="#e0e7ff" stroke="#818cf8"/>
+<text x="84" y="846" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">Validation</text>
+<rect x="48" y="857" width="26" height="14" rx="4" fill="#dbeafe" stroke="#60a5fa"/>
+<text x="84" y="868" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">Silver</text>
+<rect x="48" y="879" width="26" height="14" rx="4" fill="#fee2e2" stroke="#f87171"/>
+<text x="84" y="890" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">Quarantine</text>
+<rect x="48" y="901" width="26" height="14" rx="4" fill="#fef08a" stroke="#eab308"/>
+<text x="84" y="912" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">Gold</text>
+<rect x="48" y="923" width="26" height="14" rx="4" fill="#ccfbf1" stroke="#2dd4bf"/>
+<text x="84" y="934" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">CI/CD</text>
+<line x1="48" y1="953" x2="74" y2="953" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="84" y="957" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">data / call</text>
+<line x1="170" y1="953" x2="196" y2="953" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#arrow_d)"/>
+<text x="206" y="957" font-size="12" fill="#475569" font-weight="normal" text-anchor="start">watch / read</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTo5MTNhMmJlOC02ZmFlLTQ2Y2MtYTljNy0wNTA4ODA4NTg3MzIAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaEarKr1npu+IvmCKLVdHfKkAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDo4ODNlODYwMS1lYmEwLTQ3NzgtYjE2Mi0yNDU5NjlkOGM1MzBscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNol6KdcfkFqibQ9WS21UVb6AAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggPaA1210oCBiS8vOX+sTWeoghK33CAVGfaJnrPzpaiLSkZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaHEcp7FMHmPh6EsZgIAMT2YAAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYINrmPt21KpDhf6nSixWTjgM3axCKNLqcIzNA5/NAdJjrZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GVm2Zmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOjkxM2EyYmU4LTZmYWUtNDZjYy1hOWM3LTA1MDg4MDg1ODczMi9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOjM1ODg5OWE2LWE0MjgtNDdmZC1hY2Y0LTgxZGIxOTcxYTIwNnJjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCA9oDXbXSgIGJLy85f6xNZ6iCErfcIBUZ9omes/OlqItKJjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFggNMUWQltSS67Qd6HNwBxTPmOwBE9FNb2Ge5kIqAuaO1KiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFggTeD2/O2VAUQZyA9pWSsLn+tl9MrnlKT3dsofiWm/KKt0Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQFFA1b4lHr+3/rUD/UicFoxUXn2B2FiUgrVensNJpGiY8zkMlPmlw/X7Wtu8LjDtAmcJTWkj9bPCfkeeSItRyXY=</c2pa:manifest></metadata></svg>
