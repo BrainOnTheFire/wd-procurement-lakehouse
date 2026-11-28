@@ -110,6 +110,19 @@ history (SCD Type 2: `__START_AT`, `__END_AT`). Run the pipeline after
 databricks bundle run procurement_pipeline -t dev
 ```
 
+Gold is three materialized views, refreshed by the same update
+([definitions](docs/data_model.md#6-gold-marts)):
+
+| Table | One row per |
+|---|---|
+| `fct_spend` | invoice, with the supplier as of `invoice_date`, the cost center as of the PO's `order_date`, and USD amounts |
+| `supplier_payment_performance` | supplier and invoice month: days to pay, share paid on time, open amount |
+| `spend_by_category_month` | month, category (all levels) and cost center: committed and invoiced spend |
+
+`fct_spend` shows the point-in-time join: an invoice keeps the payment terms that its supplier had
+on the invoice date, also after the supplier changes them
+([the rule](docs/architecture.md#5-layers-inside-the-pipeline)). Gold expectations only warn.
+
 **Known issue: stale package in development mode.** On `dev` (2026-11-28, CLI 1.28.0) an update
 after a deploy ran an older version of the `procurement` package, although the deployed wheel was
 new. The likely cause is that development updates reuse warm compute: stopping the pipeline did not

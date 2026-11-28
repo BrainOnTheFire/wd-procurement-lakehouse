@@ -3,6 +3,10 @@
 Pure Python, so a local Spark session can run the same SQL as the pipeline.
 """
 
+# The time zone the queries are written for: it decides on which day a version starts.
+# resources/pipeline.yml and the local tests set it.
+SESSION_TIME_ZONE = "UTC"
+
 # One row per payment with its invoice. The payment mart reads it, and it carries the payment
 # expectations: an expectation can only use columns of its own dataset.
 PAYMENT_CHECKS_VIEW = "invoice_payment_checks"
