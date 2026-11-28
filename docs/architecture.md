@@ -39,8 +39,7 @@ Defined in [jobs.yml](../resources/jobs.yml).
 - **The cost on `prod`:** reacting to arriving files is what the job is for, but there too it does
   so only after such a deploy. A run started by hand is exactly one run, as long as nothing writes
   to the landing Volume while the trigger is on. For `prod`,
-  [CD](#continuous-deployment) can be started by hand with the trigger on. `prod` is not deployed
-  yet.
+  [CD](#continuous-deployment) can be started by hand with the trigger on.
 - **Run status:** Databricks judges a job run by its
   [leaf tasks](https://docs.databricks.com/aws/en/jobs/monitor). If `notify_on_failure`
   succeeded after a failed task, the run would be "Succeeded with failures", which
@@ -620,8 +619,10 @@ tables.
 Checked on `dev` (2026-11-28, day 0 to delta 8): a deploy, a `procurement_ingest` run without new
 files (succeeded, 287 s, 0 files checked), then `smoke` (succeeded, 45 s): the hash matched, 10
 bronze tables held 6366 rows, `fct_spend` had 432 rows for 432 silver invoices, and the 68 rows
-of `ingestion_log` had no mismatch. The trigger stayed paused. A failing `smoke` run has not been
-tried on Databricks.
+of `ingestion_log` had no mismatch. The trigger stayed paused.
+
+A second `smoke` run got a wrong hash: only `package` was reported as failed, the job run was
+`FAILED`, and `bundle run` exited with 1. The other three checks have failed on local Spark only.
 
 **`recorded_at`:** that update replaced the row of 12:31:14 UTC with one of 13:36:37, but it also
 ran changed package code. The event log shows a complete recompute of `pipeline_package` in every
@@ -653,8 +654,37 @@ changes only Markdown files and `docs/`. It can also be started by hand on `main
   pipeline per type, so do not run a `dev` update during CD.
 - **Credentials:** the repository secrets `DATABRICKS_HOST` and `DATABRICKS_TOKEN` (PLAN.md, D3).
   The token's user owns what CD deploys, and receives the failure emails of its job runs.
-- **Not verified:** the workflow has not run yet. In particular, that `bundle run` exits with an
-  error for a failed job run, which every step after the deploy relies on, has not been tried.
+- **Not verified:** the workflow has not run yet, so nothing is known about a deploy from a GitHub
+  runner with these secrets. That `bundle run` exits with an error for a failed job run, which the
+  steps rely on, was tried once, from a developer machine ([smoke checks](#smoke-checks)).
+
+### First `prod` deploy
+
+Done once by hand, before CD's first run. The steps marked once load the data; CD repeats the
+others on every run.
+
+| Order | Command (`-t prod`) | How often | Result on 2026-11-28 |
+|---|---|---|---|
+| 1 | `bundle deploy` | every CD run | 4 jobs and the pipeline created, in 20 s |
+| 2 | `bundle run setup` | every CD run | 4 schemas, 2 managed Volumes, 3 `ops` tables; the catalog existed |
+| 3 | `bundle run generate_data` (day 0, `small`, seed 42) | **once** | 10 files with 5705 records, and the day-0 manifest |
+| 4 | `bundle run procurement_ingest` | every CD run; the first one is the **backfill** | succeeded, 295 s: 10 files `LOADED`, 5705 bronze rows, none quarantined |
+| 5 | `deployed_package`, then `bundle run smoke` | every CD run | all checks OK, 42 s: 10 bronze tables, 400 rows in `fct_spend` for 400 silver invoices, 10 logged files |
+
+- **Backfill** needs no mechanism of its own: day 0 holds the history, and the first update loads
+  it.
+- **Day 0 is generated once.** A second run writes the same file names. Auto Loader is not
+  expected to read them again (not tried), and with a changed generator the manifest would then
+  describe other data than the tables hold.
+- **Two pipelines:** `prod`'s pipeline was created next to `dev`'s, in a workspace that already
+  had two other pipelines. All were idle. Updates of two pipelines at the same time were not
+  tried.
+- **Build:** commit `1fe327b`, no uncommitted changes. The package hash was the same as that of
+  `dev`'s deploy of an earlier commit with the same package files.
+- **After it:** the one update was `COMPLETED`, `run_log` had `SUCCESS` for `ingest_pipeline` and
+  `reconcile`, and `expectation_metrics` had 139 rows without a failed record. The trigger of
+  `prod` was paused, so the new files started no run: the only `prod` ingest run was the one
+  started by hand. `prod` holds day 0 only.
 
 ## 7. Re-runs and idempotency
 
@@ -672,7 +702,7 @@ changes only Markdown files and `docs/`. It can also be started by hand on `main
 |---|---|
 | Serverless only | serverless pipeline + serverless job tasks; no cluster config |
 | ≤ 5 concurrent job tasks | job has 3 tasks; parallelism lives inside the pipeline |
-| One active pipeline per type | exactly one pipeline holds all layers |
+| One active pipeline per type | one pipeline per target holds all layers; those of `dev` and `prod` exist side by side, and are not meant to run at the same time |
 | Limited outbound internet | generator uses the stdlib + pyarrow only; no downloads at runtime; no task sends mail, the job's own failure notification does (delivered on `dev`, 2026-11-28) |
 | Fair-usage quota | demo-sized volumes (data_model.md), `small` scale for tests |
 | Single workspace | dev/prod via bundle targets + schema prefix |
