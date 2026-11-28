@@ -1,5 +1,6 @@
 """Gold layer: the marts, as materialized views over silver.
 
+    session_time_zone_guard (view) -> fct_spend
     silver tables -> fct_spend -> spend_by_category_month (also reads silver)
                          |
                          +------> supplier_payment_performance
@@ -21,6 +22,14 @@ silver = spark.conf.get("procurement.silver_schema")
 gold = spark.conf.get("procurement.gold_schema")
 
 
+# Fails the update if the session time zone is not the one set in resources/pipeline.yml.
+# A view is only evaluated, with its expectations, when a table reads it: fct_spend does.
+@dp.temporary_view(name=marts.TIME_ZONE_GUARD_VIEW)
+@dp.expect_or_fail(*next(iter(marts.TIME_ZONE_EXPECTATION.items())))
+def session_time_zone_guard():
+    return spark.sql(marts.TIME_ZONE_GUARD_QUERY)
+
+
 # expect_all only warns: it counts the rows that break an expectation and keeps them.
 @dp.temporary_view(name=marts.PAYMENT_CHECKS_VIEW)
 @dp.expect_all(marts.PAYMENT_EXPECTATIONS)
@@ -34,7 +43,10 @@ def invoice_payment_checks():
 )
 @dp.expect_all(marts.FCT_SPEND_EXPECTATIONS)
 def fct_spend():
-    return spark.sql(marts.fct_spend_query(silver))
+    # The guard has one row, so this adds none; the other marts read fct_spend, so a failed
+    # guard stops all of gold.
+    guard = spark.read.table(marts.TIME_ZONE_GUARD_VIEW)
+    return spark.sql(marts.fct_spend_query(silver)).crossJoin(guard).drop("tz")
 
 
 @dp.materialized_view(

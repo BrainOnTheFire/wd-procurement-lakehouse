@@ -7,6 +7,12 @@ Pure Python, so a local Spark session can run the same SQL as the pipeline.
 # resources/pipeline.yml and the local tests set it.
 SESSION_TIME_ZONE = "UTC"
 
+# The guard: an update must fail if the setting above is not applied. The name is compared, so
+# the serverless default `Etc/UTC` fails too: same clock, but the setting did not arrive.
+TIME_ZONE_GUARD_VIEW = "session_time_zone_guard"
+TIME_ZONE_GUARD_QUERY = "SELECT current_timezone() AS tz"
+TIME_ZONE_EXPECTATION = {"session_time_zone_is_utc": f"tz = '{SESSION_TIME_ZONE}'"}
+
 # One row per payment with its invoice. The payment mart reads it, and it carries the payment
 # expectations: an expectation can only use columns of its own dataset.
 PAYMENT_CHECKS_VIEW = "invoice_payment_checks"

@@ -130,7 +130,7 @@ manifest to test against.
 | 4 Pipeline: quality + reference | ✅ done; on `dev` after delta 1, `exchange_rate` split 16 rows into 13 clean and 3 quarantined with the manifest's reason codes, its duplicate appears once, and [all checks](tests/integration/stage4_quality_checks.sql) are OK |
 | 5 Pipeline: SCD-2 dimensions | ✅ done; on `dev` after delta 2, `supplier` has 36 versions of 32 keys, with 6 rows quarantined as the manifests expect; tracked and stale records added a version, email-only changes did not, and [all checks](tests/integration/stage5_scd2_checks.sql) are OK |
 | 6 Pipeline: facts | ✅ done; on `dev` after delta 3, `purchase_order` has 515 rows with 1564 lines, `supplier_invoice` 412 and `invoice_payment` 362; quarantine matches the manifests, the stale PO and invoice of delta 3 were ignored in a later update than their current versions, and all [checks](tests/integration/stage6_facts_checks.sql) and the stage 5 checks are OK. Known issue: warm development compute kept an old wheel ([README](README.md#pipeline)) |
-| 7 Pipeline: gold | ⬜ |
+| 7 Pipeline: gold | ✅ done; on `dev` after delta 3, `fct_spend` has 412 invoices: the 20 of `SUP-00019` from before its delta 2 change keep `NET15`, `INV-0000411` has `NET30`, and all [checks](tests/integration/stage7_gold_checks.sql) and the stage 5 and 6 checks are OK. The views were recomputed completely or not at all, never incrementally. The time zone guard runs only when `fct_spend` is refreshed ([architecture.md §5](docs/architecture.md#5-layers-inside-the-pipeline)) |
 | 7a Package freshness | ⬜ |
 | 8 Job & ops | ⬜ |
 | 9 CD & polish | ⬜ |

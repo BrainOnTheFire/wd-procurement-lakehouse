@@ -19,6 +19,21 @@ SILVER, GOLD = "test.silver", "test.gold"
 MARTS = ("fct_spend", "supplier_payment_performance", "spend_by_category_month")
 
 
+class FakeFrame(str):
+    """The text of a query or table name, followed by the DataFrame calls made on it."""
+
+    def __new__(cls, source: str, *calls):
+        frame = super().__new__(cls, source)
+        frame.calls = calls
+        return frame
+
+    def crossJoin(self, other):
+        return FakeFrame(self, *self.calls, ("crossJoin", str(other)))
+
+    def drop(self, *columns):
+        return FakeFrame(self, *self.calls, ("drop", *columns))
+
+
 class FakePipelines(types.ModuleType):
     """Records the datasets that the pipeline code defines."""
 
@@ -40,6 +55,13 @@ class FakePipelines(types.ModuleType):
     def materialized_view(self, *, name, comment):
         return self._register("materialized_view", name)
 
+    def expect_or_fail(self, name, predicate):
+        def register(function):
+            function.failing = {name: predicate}
+            return function
+
+        return register
+
     def expect_all(self, rules):
         # It is written below the dataset decorator, so it runs first.
         def register(function):
@@ -55,7 +77,8 @@ def pipeline():
     conf = {"procurement.silver_schema": SILVER, "procurement.gold_schema": GOLD}
     spark = types.SimpleNamespace(
         conf=types.SimpleNamespace(get=conf.__getitem__),
-        sql=lambda query: query,  # a dataset then returns the text of its query
+        sql=FakeFrame,  # a dataset then compares equal to the text of its query
+        read=types.SimpleNamespace(table=FakeFrame),
     )
     builder = types.SimpleNamespace(getOrCreate=lambda: spark)
     with pytest.MonkeyPatch.context() as patch:
@@ -66,10 +89,11 @@ def pipeline():
         yield fake
 
 
-def test_gold_is_three_materialized_views_and_one_temporary_view(pipeline):
+def test_gold_is_three_materialized_views_and_two_temporary_views(pipeline):
     kinds = {name: kind for name, (kind, _) in pipeline.datasets.items()}
 
     assert kinds == {
+        marts.TIME_ZONE_GUARD_VIEW: "temporary_view",
         marts.PAYMENT_CHECKS_VIEW: "temporary_view",
         **{f"{GOLD}.{mart}": "materialized_view" for mart in MARTS},
     }
@@ -78,6 +102,7 @@ def test_gold_is_three_materialized_views_and_one_temporary_view(pipeline):
 @pytest.mark.parametrize(
     ("name", "query"),
     [
+        (marts.TIME_ZONE_GUARD_VIEW, "SELECT current_timezone() AS tz"),
         (marts.PAYMENT_CHECKS_VIEW, marts.invoice_payment_checks_query(SILVER)),
         (f"{GOLD}.fct_spend", marts.fct_spend_query(SILVER)),
         (
@@ -106,3 +131,33 @@ def test_the_expectations_warn_on_their_datasets(pipeline):
         f"{GOLD}.fct_spend": marts.FCT_SPEND_EXPECTATIONS,
         f"{GOLD}.spend_by_category_month": marts.SPEND_BY_CATEGORY_EXPECTATIONS,
     }
+
+
+def test_only_the_time_zone_guard_can_fail_an_update(pipeline):
+    failing = {
+        name: function.failing
+        for name, (_, function) in pipeline.datasets.items()
+        if hasattr(function, "failing")
+    }
+
+    assert failing == {marts.TIME_ZONE_GUARD_VIEW: {"session_time_zone_is_utc": "tz = 'UTC'"}}
+
+
+def test_fct_spend_reads_the_guard_so_that_the_guard_runs(pipeline):
+    """Lakeflow does not evaluate the expectations of a view that no table reads."""
+    calls = {name: function().calls for name, (_, function) in pipeline.datasets.items()}
+
+    # One row, so the cross join adds no invoice, and its column is dropped again.
+    assert calls.pop(f"{GOLD}.fct_spend") == (
+        ("crossJoin", marts.TIME_ZONE_GUARD_VIEW),
+        ("drop", "tz"),
+    )
+    assert set(calls.values()) == {()}
+
+
+@pytest.mark.parametrize("mart", ["supplier_payment_performance", "spend_by_category_month"])
+def test_the_other_marts_come_after_the_guard(pipeline, mart):
+    """They read fct_spend, so a failed guard stops them too."""
+    _, function = pipeline.datasets[f"{GOLD}.{mart}"]
+
+    assert f"FROM {GOLD}.fct_spend" in function()

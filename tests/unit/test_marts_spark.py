@@ -265,6 +265,21 @@ def failed(rows, expectations: dict, key: str) -> dict:
     return result
 
 
+# Time zone guard
+
+
+@pytest.mark.parametrize(("time_zone", "passes"), [("UTC", True), ("Etc/UTC", False)])
+def test_the_guard_passes_only_if_the_time_zone_setting_is_applied(spark, time_zone, passes):
+    # Etc/UTC is the default of serverless: the same clock, but not what the pipeline sets.
+    spark.conf.set("spark.sql.session.timeZone", time_zone)
+    try:
+        ((predicate,),) = [tuple(marts.TIME_ZONE_EXPECTATION.values())]
+        rows = spark.sql(marts.TIME_ZONE_GUARD_QUERY)
+        assert rows.where(predicate).count() == int(passes)
+    finally:
+        spark.conf.set("spark.sql.session.timeZone", marts.SESSION_TIME_ZONE)
+
+
 # Point-in-time join
 
 

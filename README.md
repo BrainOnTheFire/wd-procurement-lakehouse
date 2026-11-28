@@ -121,7 +121,9 @@ Gold is three materialized views, refreshed by the same update
 
 `fct_spend` shows the point-in-time join: an invoice keeps the payment terms that its supplier had
 on the invoice date, also after the supplier changes them
-([the rule](docs/architecture.md#5-layers-inside-the-pipeline)). Gold expectations only warn.
+([the rule](docs/architecture.md#5-layers-inside-the-pipeline)). The expectations on gold data
+only warn. One expectation fails the update: a guard that the session time zone is the pinned
+`UTC`, checked whenever `fct_spend` is refreshed.
 
 **Known issue: stale package in development mode.** On `dev` (2026-11-28, CLI 1.28.0) an update
 after a deploy ran an older version of the `procurement` package, although the deployed wheel was
