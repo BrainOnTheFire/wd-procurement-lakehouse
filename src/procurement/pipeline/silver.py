@@ -5,6 +5,10 @@ For each source in SILVER_SOURCES:
     bronze_<source> -> validation_<source> (view) -> silver_<source>_clean -> <source>
                                                   -> quarantine_<source>
 
+A source with `lines` has one more output, built from the same clean rows:
+
+    silver_<source>_clean -> exploded_<lines table> (view) -> <lines table>
+
 Runs only inside the pipeline. bronze and the views are named without a schema (the pipeline
 default, bronze); everything stored here is fully qualified with the silver schema.
 """
@@ -16,7 +20,12 @@ from procurement.config import SourceConfig, load_sources
 from procurement.pipeline.columns import (
     clean_table_name,
     columns_not_in_target,
+    exploded_line_expressions,
+    exploded_view_name,
     fk_flag_expression,
+    line_flag_expressions,
+    line_reference_aliases,
+    line_reference_lookup,
     quarantine_expressions,
     quarantine_table_name,
     reference_alias,
@@ -46,6 +55,7 @@ SILVER_SOURCES = (
     "spend_category",
     "supplier",
     "cost_center",
+    "purchase_order",
     "supplier_invoice",
     "invoice_payment",
 )
@@ -76,6 +86,18 @@ def define_validation_view(source: SourceConfig, all_sources: dict, silver_schem
                 .selectExpr("*", f"{fk_flag_expression(column)} AS {fk_flag_column(column)}")
                 .drop(alias)
             )
+        if source.lines:
+            for column in source.lines.foreign_keys:
+                table, aggregate, condition = line_reference_lookup(
+                    source, column, all_sources, silver_schema
+                )
+                referenced = spark.read.table(table)
+                if condition:
+                    referenced = referenced.where(condition)
+                rows = rows.crossJoin(referenced.selectExpr(aggregate))
+            rows = rows.selectExpr("*", *line_flag_expressions(source))
+            for alias in line_reference_aliases(source):
+                rows = rows.drop(alias)
         return rows
 
 
@@ -121,6 +143,34 @@ def define_scd1_table(source: SourceConfig, silver_schema: str) -> None:
     )
 
 
+def define_lines_table(source: SourceConfig, silver_schema: str) -> None:
+    """One row per line key; the newest version of the record that holds the line wins.
+
+    Only clean records are exploded, so a record and its lines are accepted together. A line
+    that a newer version of its record no longer has stays in the table (docs/data_model.md).
+    """
+    view = exploded_view_name(source)
+
+    @dp.temporary_view(name=view)
+    def exploded():
+        explode, flatten = exploded_line_expressions(source)
+        return (
+            spark.readStream.table(clean_table_name(silver_schema, source))
+            .selectExpr(*explode)
+            .selectExpr(*flatten)
+        )
+
+    target = f"{silver_schema}.{source.lines.table}"
+    dp.create_streaming_table(name=target, comment=f"Current lines of {source.name} records.")
+    dp.create_auto_cdc_flow(
+        target=target,
+        source=view,
+        keys=[*source.keys, *source.lines.keys],
+        sequence_by=source.sequence_by,
+        stored_as_scd_type=1,
+    )
+
+
 def define_scd2_table(source: SourceConfig, silver_schema: str) -> None:
     """One row per version of a key, valid from `__START_AT` to `__END_AT` (NULL: current).
 
@@ -153,3 +203,5 @@ for name in SILVER_SOURCES:
         define_scd2_table(source_config, silver)
     else:  # `snapshot` is loaded like `scd1`: the latest file wins
         define_scd1_table(source_config, silver)
+    if source_config.lines:
+        define_lines_table(source_config, silver)

@@ -97,9 +97,10 @@ databricks bundle run generate_data -t dev --params run=delta,day=1
 A deploy also creates `procurement_pipeline` ([resources/pipeline.yml](resources/pipeline.yml)),
 a serverless, triggered Lakeflow Declarative Pipeline. Its bronze layer is one streaming table per
 source in [conf/sources.yml](conf/sources.yml), loaded by Auto Loader from `ops.landing/<source>/`.
-Silver so far covers the reference tables (`currency`, `payment_terms`, `exchange_rate`) and the
-dimensions (`location`, `spend_category`, `supplier`, `cost_center`): rows that pass the checks go
-to `silver_<source>_clean` and from there, deduplicated by `AUTO CDC`, to the silver table; the
+Silver covers the reference tables (`currency`, `payment_terms`, `exchange_rate`), the
+dimensions (`location`, `spend_category`, `supplier`, `cost_center`) and the facts
+(`purchase_order` with `purchase_order_line`, `supplier_invoice`, `invoice_payment`): rows that
+pass the checks go to `silver_<source>_clean` and from there, deduplicated by `AUTO CDC`, to the silver table; the
 others go to `quarantine_<source>` with the reason
 ([how it works](docs/architecture.md#5-layers-inside-the-pipeline)). The dimensions keep their
 history (SCD Type 2: `__START_AT`, `__END_AT`). Run the pipeline after
@@ -107,6 +108,17 @@ history (SCD Type 2: `__START_AT`, `__END_AT`). Run the pipeline after
 
 ```bash
 databricks bundle run procurement_pipeline -t dev
+```
+
+**Known issue: stale package in development mode.** On `dev` (2026-11-28, CLI 1.28.0) an update
+after a deploy ran an older version of the `procurement` package, although the deployed wheel was
+new. The likely cause is that development updates reuse warm compute: stopping the pipeline did not
+help, and neither did a wheel with a new version in its file name. The sign is an error that
+contradicts the deployed code, such as `unknown fields` for a setting that the code supports. An
+update outside development mode did pick up the new package:
+
+```bash
+databricks pipelines start-update <pipeline_id> --development=false
 ```
 
 Each update loads only new files. The SQL checks of the deployed tables are in

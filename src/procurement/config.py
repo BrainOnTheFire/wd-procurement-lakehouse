@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -22,7 +22,11 @@ OPTIONAL_FIELDS = (
     "track_history_columns",
     "rules",
     "foreign_keys",
+    "lines",
 )
+LINES_REQUIRED_FIELDS = ("column", "table", "keys")
+LINES_OPTIONAL_FIELDS = ("types", "rules", "foreign_keys", "total")
+TOTAL_FIELDS = ("column", "of", "type")
 # Reason codes that sources.yml may use in `rules`; rules.py generates the other ones.
 RULE_CODES = ("BAD_ENUM", "OUT_OF_RANGE", "RULE_VIOLATION")
 
@@ -155,6 +159,33 @@ def parse_schema(text: str) -> tuple[Field, ...]:
 
 
 @dataclass(frozen=True)
+class Total:
+    """A header column that silver derives as the sum of one column of the lines."""
+
+    column: str
+    of: str
+    type: str
+
+
+@dataclass(frozen=True)
+class LinesConfig:
+    """An array of structs that silver explodes into a table of its own.
+
+    A line is validated with its record: if any line fails, the whole record is quarantined.
+    Every line column is required.
+    """
+
+    column: str  # the array column of the source
+    table: str  # name of the silver table of the lines
+    keys: tuple[str, ...]  # identify a line within its record
+    fields: tuple[Field, ...]  # the columns of a line, as bronze reads them
+    types: Mapping[str, str]
+    rules: Mapping[str, str]  # reason code -> SQL predicate on one line, called `line`
+    foreign_keys: Mapping[str, str]  # line column -> referenced source
+    total: Total | None
+
+
+@dataclass(frozen=True)
 class SourceConfig:
     name: str
     format: str
@@ -169,6 +200,7 @@ class SourceConfig:
     foreign_keys: Mapping[str, str]  # silver column -> referenced source
     types: Mapping[str, str]  # silver column -> type that silver casts the text to
     optional_columns: tuple[str, ...]  # may be empty; every other column is required
+    lines: LinesConfig | None = None
 
     @property
     def fields(self) -> tuple[Field, ...]:
@@ -279,7 +311,80 @@ def _parse_source(name: str, block: object) -> SourceConfig:
         optional_columns=_string_list(block, "optional_columns"),
     )
     _check_source(source)
+    if "lines" in block:
+        source = replace(source, lines=_parse_lines(source, block["lines"]))
     return source
+
+
+def _parse_lines(source: SourceConfig, block: object) -> LinesConfig:
+    if not isinstance(block, dict):
+        raise ConfigError("lines must be a mapping")
+    missing = [field for field in LINES_REQUIRED_FIELDS if field not in block]
+    if missing:
+        raise ConfigError(f"lines: missing fields: {missing}")
+    unknown = sorted(set(block) - set(LINES_REQUIRED_FIELDS) - set(LINES_OPTIONAL_FIELDS))
+    if unknown:
+        raise ConfigError(f"lines: unknown fields: {unknown}")
+
+    if source.format not in TEXT_FORMATS:
+        raise ConfigError("lines are only for text formats")
+    column = next((c for c in source.columns if c.name == block["column"]), None)
+    if column is None or column.path != (column.name,):
+        raise ConfigError(f"lines: {block['column']!r} is not a column that keeps its name")
+    element = column.type.element
+    if element is None or element.name != "STRUCT":
+        raise ConfigError(f"lines: {column.name!r} must be an ARRAY<STRUCT<...>>")
+    if any(field.type.name != "STRING" for field in element.fields):
+        raise ConfigError("lines: every field of a line must be a STRING")
+    names = {field.name for field in element.fields}
+
+    table = block["table"]
+    if not isinstance(table, str) or not SILVER_NAME.fullmatch(table):
+        raise ConfigError("lines: table must be a snake_case name")
+    keys = _string_list(block, "keys")
+    types = _mapping(block, "types")
+    rules = _mapping(block, "rules")
+    foreign_keys = _mapping(block, "foreign_keys")
+    if not keys:
+        raise ConfigError("lines: keys must not be empty")
+    for field, used in (("keys", keys), ("types", types), ("foreign_keys", foreign_keys)):
+        unknown = [name for name in used if name not in names]
+        if unknown:
+            raise ConfigError(f"lines: {field} refers to unknown columns: {unknown}")
+    for name, silver_type in types.items():
+        if not isinstance(silver_type, str) or not SILVER_TYPE.fullmatch(silver_type):
+            raise ConfigError(f"lines: unsupported type for {name!r}: {silver_type!r}")
+    _check_rules(rules)
+
+    total = None
+    if "total" in block:
+        value = _mapping(block, "total")
+        if sorted(value) != sorted(TOTAL_FIELDS):
+            raise ConfigError(f"lines: total needs exactly {TOTAL_FIELDS}")
+        total = Total(**value)
+        if total.column in source.silver_columns or not SILVER_NAME.fullmatch(str(total.column)):
+            raise ConfigError(f"lines: total.column must be a new column: {total.column!r}")
+        if total.of not in types:
+            raise ConfigError(f"lines: total.of must be a typed line column: {total.of!r}")
+        if not SILVER_TYPE.fullmatch(str(total.type)):
+            raise ConfigError(f"lines: unsupported total type: {total.type!r}")
+
+    return LinesConfig(
+        column=column.name,
+        table=table,
+        keys=keys,
+        fields=element.fields,
+        types=types,
+        rules=rules,
+        foreign_keys=foreign_keys,
+        total=total,
+    )
+
+
+def _check_rules(rules: Mapping[str, object]) -> None:
+    for code, predicate in rules.items():
+        if code not in RULE_CODES or not isinstance(predicate, str) or not predicate:
+            raise ConfigError(f"rules map one of {RULE_CODES} to a SQL predicate, got {code!r}")
 
 
 def _check_source(source: SourceConfig) -> None:
@@ -319,10 +424,7 @@ def _check_source(source: SourceConfig) -> None:
     if optional_keys:
         raise ConfigError(f"keys and sequence_by cannot be optional: {optional_keys}")
     _check_types(source)
-
-    for code, predicate in source.rules.items():
-        if code not in RULE_CODES or not isinstance(predicate, str) or not predicate:
-            raise ConfigError(f"rules map one of {RULE_CODES} to a SQL predicate, got {code!r}")
+    _check_rules(source.rules)
 
 
 def _check_types(source: SourceConfig) -> None:
@@ -347,13 +449,23 @@ def parse_sources(raw: object) -> dict[str, SourceConfig]:
         except ConfigError as error:
             raise ConfigError(f"source {name!r}: {error}") from error
     for source in sources.values():
-        unknown = sorted({t for t in source.foreign_keys.values() if t not in sources})
+        line_targets = set(source.lines.foreign_keys.values()) if source.lines else set()
+        targets = set(source.foreign_keys.values()) | line_targets
+        unknown = sorted(t for t in targets if t not in sources)
         if unknown:
             raise ConfigError(f"source {source.name!r}: foreign keys to unknown sources {unknown}")
-        composite = sorted({t for t in source.foreign_keys.values() if len(sources[t].keys) != 1})
+        composite = sorted(t for t in targets if len(sources[t].keys) != 1)
         if composite:
             raise ConfigError(
                 f"source {source.name!r}: foreign keys need a single-column key in {composite}"
+            )
+        # The self-reference workaround is not built for lines.
+        if source.name in line_targets:
+            raise ConfigError(f"source {source.name!r}: lines cannot reference their own source")
+        if source.lines and source.lines.table in sources:
+            raise ConfigError(
+                f"source {source.name!r}: lines.table is the name of a source: "
+                f"{source.lines.table!r}"
             )
     return sources
 

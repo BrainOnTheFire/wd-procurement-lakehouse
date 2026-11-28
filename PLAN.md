@@ -95,6 +95,7 @@ Each stage = one PR (or a few small ones). **DoD** = definition of done.
 | 5 | Pipeline: SCD-2 dimensions | `AUTO CDC … SCD TYPE 2` for location, spend_category, supplier, cost_center with `TRACK HISTORY ON` | after day0 + delta: expected number of versions per changed key (an out-of-order supplier record adds a historical version and leaves the current one unchanged); untracked column change creates no version |
 | 6 | Pipeline: facts | PO header + exploded lines, invoice XML, payments Parquet; `AUTO CDC … SCD TYPE 1` with `SEQUENCE BY updated_at` (payments: `_file_modification_time`) | status updates applied; out-of-order update ignored; quarantine contents = manifest entries with outcome `QUARANTINED`; `DEDUPED` rows appear once |
 | 7 | Pipeline: gold | 3 materialized views incl. point-in-time join | integration test: known supplier payment-terms change reflected correctly in `fct_spend` |
+| 7a | Package freshness (before stage 8) | fix the stale package on development compute properly, so that a normal `bundle run` uses the deployed code ([README](README.md#pipeline) has the workaround; the cause is not proven yet); add a guard: the pipeline records the package version / git sha (table property or column), and a SQL check compares it with the deployed one. The recorded value must come from inside the installed package: one read from bundle configuration or workspace files would look current while old code runs. It must also differ between two deploys of the same commit with uncommitted changes | after a change to the package code, deploy + a normal update on warm `dev` compute runs the new code; the SQL check is OK then, and not OK when the recorded value differs from the deployed one |
 | 8 | Job & ops | job `procurement_ingest`: file arrival trigger → `ingest_pipeline` → `reconcile` (`ALL_DONE`) → `notify_on_failure` (`AT_LEAST_ONE_FAILED`); `max_concurrent_runs: 1`; ops tables + event-log metrics; files rejected only for file-level defects (no row-share threshold) | generate delta → job starts by itself → all layers updated → `ingestion_log` rows reconcile (`rows_bronze = rows_silver_clean + rows_quarantined`); a broken file makes `reconcile` fail and notify run |
 | 9 | CD & polish | `cd.yml`: deploy `prod` on merge to `main` + smoke run; README with both diagrams + demo script; `runbook.md` | merge to main deploys and passes smoke run; README explains the project in < 2 min |
 | 10 | *Bonus*: manual SCD-2 | `scd2_manual.py` (hash + MERGE) for `supplier`, unit tests, comparison section in README | same input → same versions as AUTO CDC output |
@@ -109,7 +110,7 @@ manifest to test against.
 | D1 | Processing engine | ✅ **Hybrid**: Job orchestrates, one Lakeflow Declarative Pipeline holds bronze/silver/gold; Python tasks for reconcile/ops. Manual SCD-2 = optional stage 10 |
 | D2 | Catalog | ✅ dedicated catalog `procurement` (Free Edition allows creating catalogs); created in stage 2, then `databricks.yml` default `catalog` switches from `workspace` to `procurement` |
 | D3 | CI auth to Databricks | ⏳ default: PAT in GitHub secrets `DATABRICKS_HOST`, `DATABRICKS_TOKEN` (alternative: service principal / OAuth if available) |
-| D4 | Late-arriving facts (`UNKNOWN_FK`) | ⏳ default: quarantine only (stretch: re-process quarantined rows on next run) |
+| D4 | Late-arriving facts (`UNKNOWN_FK`) | ⏳ default: quarantine only (stretch: re-process quarantined rows on next run). Known cost since stage 6: `invoice.po_id` is checked against silver `purchase_order`, so one bad PO line also quarantines that PO's valid invoices, and they stay there when a corrected PO arrives ([architecture.md §5](docs/architecture.md#5-layers-inside-the-pipeline)) |
 
 ## 7. How to work with Claude Code
 
@@ -128,8 +129,9 @@ manifest to test against.
 | 3 Pipeline: bronze | ✅ done; on `dev` the first update wrote 5705 rows (day0) into 10 bronze tables, the second wrote 0; CSV columns are matched by header name |
 | 4 Pipeline: quality + reference | ✅ done; on `dev` after delta 1, `exchange_rate` split 16 rows into 13 clean and 3 quarantined with the manifest's reason codes, its duplicate appears once, and [all checks](tests/integration/stage4_quality_checks.sql) are OK |
 | 5 Pipeline: SCD-2 dimensions | ✅ done; on `dev` after delta 2, `supplier` has 36 versions of 32 keys, with 6 rows quarantined as the manifests expect; tracked and stale records added a version, email-only changes did not, and [all checks](tests/integration/stage5_scd2_checks.sql) are OK |
-| 6 Pipeline: facts | ⬜ |
+| 6 Pipeline: facts | ✅ done; on `dev` after delta 3, `purchase_order` has 515 rows with 1564 lines, `supplier_invoice` 412 and `invoice_payment` 362; quarantine matches the manifests, the stale PO and invoice of delta 3 were ignored in a later update than their current versions, and all [checks](tests/integration/stage6_facts_checks.sql) and the stage 5 checks are OK. Known issue: warm development compute kept an old wheel ([README](README.md#pipeline)) |
 | 7 Pipeline: gold | ⬜ |
+| 7a Package freshness | ⬜ |
 | 8 Job & ops | ⬜ |
 | 9 CD & polish | ⬜ |
 | 10 Bonus: manual SCD-2 | ⬜ |

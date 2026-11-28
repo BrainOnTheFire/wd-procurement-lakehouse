@@ -164,7 +164,7 @@ One JSON object per line; `lines` array is exploded into `purchase_order_line` i
 | `po_id` | STRING | **PK**, `PO-0000001` |
 | `supplier_id` | STRING | FK → supplier |
 | `cost_center_id` | STRING | FK → cost_center |
-| `order_date` | DATE | not in future |
+| `order_date` | DATE | not in future as seen from the record: `order_date <= to_date(updated_at)`, so a full refresh gives the same result |
 | `currency_code` | STRING | FK → currency |
 | `status` | STRING | `DRAFT / APPROVED / SENT / RECEIVED / CLOSED / CANCELLED` |
 | `buyer_name` | STRING | synthetic |
@@ -181,6 +181,14 @@ One JSON object per line; `lines` array is exploded into `purchase_order_line` i
 | `quantity` | DECIMAL(12,2) | > 0 |
 | `unit_price` | DECIMAL(18,2) | > 0 |
 | `line_amount` | DECIMAL(18,2) | = quantity × unit_price (± 0.01) |
+| `updated_at` | TIMESTAMP | taken from the PO; sequences the lines |
+
+`purchase_order_line` also keeps `_source_file` and `_ingested_at`, like every SCD-1 table. A PO is
+checked together with its lines: `quarantine_purchase_order` holds one row per rejected PO, with the
+`lines` array as received, and there is no quarantine table for lines. If an update of a PO is
+rejected, silver keeps the last valid version. Limitation: lines are upserted, never deleted, so a
+line that a newer PO version no longer has would stay (the generator never removes lines;
+[architecture.md §5](architecture.md#5-layers-inside-the-pipeline)).
 
 ```json
 {"po_id":"PO-0001234","supplier_id":"SUP-00042","cost_center_id":"CC-140","order_date":"2026-03-05",
@@ -193,7 +201,7 @@ One JSON object per line; `lines` array is exploded into `purchase_order_line` i
 | Column | Type | Notes |
 |---|---|---|
 | `invoice_id` | STRING | **PK**, `INV-0000001` |
-| `po_id` | STRING | FK → purchase_order (nullable: non-PO invoices ~5 %) |
+| `po_id` | STRING | FK → purchase_order (nullable: non-PO invoices ~5 %); an invoice of a rejected PO is rejected too ([D4](../PLAN.md#6-decisions)) |
 | `supplier_id` | STRING | FK → supplier |
 | `invoice_date` | DATE | |
 | `due_date` | DATE | ≥ `invoice_date` |

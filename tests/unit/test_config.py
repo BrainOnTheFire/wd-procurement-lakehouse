@@ -192,6 +192,92 @@ def test_invalid_rename(extra, message):
         parse_item(**NESTED | {"rename": NESTED["rename"] | extra})
 
 
+# --- lines ------------------------------------------------------------------------------------
+
+LINES = {
+    "column": "rows",
+    "table": "item_row",
+    "keys": ["row_no"],
+    "types": {"row_no": "INT", "price": "DECIMAL(18,2)"},
+    "rules": {"OUT_OF_RANGE": "line.price > 0"},
+    "foreign_keys": {"shop_id": "shop"},
+    "total": {"column": "total_price", "of": "price", "type": "DECIMAL(18,2)"},
+}
+SHOP = {
+    "format": "csv",
+    "schema": "shop_id STRING",
+    "keys": ["shop_id"],
+    "load_type": "snapshot",
+    "sequence_by": "_file_modification_time",
+}
+
+
+def parse_with_lines(lines: object, **changes):
+    block = copy.deepcopy(VALID) | {
+        "format": "json",
+        "schema": VALID["schema"]
+        + ", rows ARRAY<STRUCT<row_no: STRING, shop_id: STRING, price: STRING>>"
+        + ", tags ARRAY<STRING>",
+    }
+    return parse_sources({"item": block | {"lines": lines} | changes, "shop": SHOP})["item"]
+
+
+def test_lines():
+    lines = parse_with_lines(LINES).lines
+
+    assert (lines.column, lines.table, lines.keys) == ("rows", "item_row", ("row_no",))
+    assert [field.name for field in lines.fields] == ["row_no", "shop_id", "price"]
+    assert (lines.total.column, lines.total.of) == ("total_price", "price")
+
+
+def test_a_source_without_lines_has_none():
+    assert parse_item().lines is None
+
+
+def test_the_purchase_order_lines_of_the_project():
+    lines = load_sources(SOURCES_PATH)["purchase_order"].lines
+
+    assert (lines.table, lines.keys) == ("purchase_order_line", ("line_no",))
+    assert dict(lines.foreign_keys) == {"spend_category_id": "spend_category"}
+    assert lines.total.column == "total_amount"
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"column": "missing"}, "not a column"),
+        ({"column": "name"}, "must be an ARRAY<STRUCT"),
+        ({"column": "tags"}, "must be an ARRAY<STRUCT"),
+        ({"table": None}, "missing fields"),
+        ({"order": "row_no"}, "unknown fields"),
+        ({"table": "ItemRow"}, "snake_case"),
+        ({"table": "shop"}, "name of a source"),
+        ({"keys": []}, "keys must not be empty"),
+        ({"keys": ["id"]}, "keys refers to unknown columns"),
+        ({"types": {"colour": "INT"}}, "types refers to unknown columns"),
+        ({"types": {"price": "MONEY"}}, "unsupported type"),
+        ({"rules": {"UNKNOWN_FK": "true"}}, "rules map one of"),
+        ({"foreign_keys": {"colour": "shop"}}, "foreign_keys refers to unknown columns"),
+        ({"foreign_keys": {"shop_id": "owner"}}, "unknown sources"),
+        ({"foreign_keys": {"shop_id": "item"}}, "cannot reference their own source"),
+        ({"total": {"column": "total_price"}}, "total needs exactly"),
+        ({"total": LINES["total"] | {"column": "name"}}, "must be a new column"),
+        ({"total": LINES["total"] | {"of": "shop_id"}}, "typed line column"),
+        ({"total": LINES["total"] | {"type": "MONEY"}}, "unsupported total type"),
+    ],
+)
+def test_invalid_lines(changes, message):
+    lines = {k: v for k, v in (LINES | changes).items() if v is not None}
+
+    with pytest.raises(ConfigError, match=message):
+        parse_with_lines(lines)
+
+
+def test_lines_are_only_for_text_formats():
+    with pytest.raises(ConfigError, match="only for text formats"):
+        parse_with_lines(LINES, format="parquet", rules={})
+
+
 # --- schema strings -------------------------------------------------------------------------
 
 

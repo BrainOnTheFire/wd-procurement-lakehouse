@@ -1,5 +1,5 @@
 # The only pipeline of the project: Free Edition allows one active pipeline per type.
-# It will hold all layers; so far bronze and part of silver.
+# It will hold all layers; so far bronze and silver.
 resources:
   pipelines:
     procurement_pipeline:

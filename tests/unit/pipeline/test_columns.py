@@ -7,7 +7,11 @@ import pytest
 from procurement.config import load_sources, parse_sources
 from procurement.pipeline.columns import (
     columns_not_in_target,
+    exploded_line_expressions,
     fk_flag_expression,
+    line_flag_expressions,
+    line_reference_aliases,
+    line_reference_lookup,
     quarantine_expressions,
     raw_struct_expression,
     reference_condition,
@@ -15,6 +19,7 @@ from procurement.pipeline.columns import (
     typed_expressions,
     validation_expressions,
 )
+from procurement.rules import build_checks
 
 CONFIG = load_sources(Path(__file__).parents[3] / "conf" / "sources.yml")
 
@@ -46,9 +51,62 @@ def test_nested_fields_are_flattened():
     assert "`address`.`postal_code` AS `postal_code`" in raw_struct_expression(source)
 
 
-def test_arrays_and_parquet_types_are_passed_through():
-    assert "`lines` AS `lines`" in typed_expressions(CONFIG["purchase_order"])
+def test_parquet_types_are_passed_through():
     assert "`amount` AS `amount`" in typed_expressions(CONFIG["invoice_payment"])
+
+
+def test_every_line_column_is_cast_or_turns_blank_into_null():
+    (lines,) = [e for e in typed_expressions(CONFIG["purchase_order"]) if e.endswith("`lines`")]
+
+    assert lines.startswith("transform(`lines`, line -> named_struct(")
+    assert "'quantity', try_cast(line.`quantity` AS DECIMAL(12,2))" in lines
+    assert (
+        "'item_description', CASE WHEN trim(line.`item_description`) != '' "
+        "THEN line.`item_description` END"
+    ) in lines
+    assert "`lines` AS `lines`" in raw_struct_expression(CONFIG["purchase_order"])
+
+
+def test_line_references_are_collected_from_current_categories():
+    assert line_reference_lookup(
+        CONFIG["purchase_order"], "spend_category_id", CONFIG, "cat.silver"
+    ) == (
+        "cat.silver.spend_category",
+        "collect_set(`category_id`) AS `_ref_lines_spend_category_id`",
+        "__END_AT IS NULL",
+    )
+    assert line_reference_aliases(CONFIG["purchase_order"]) == ["_ref_lines_spend_category_id"]
+    assert line_reference_aliases(CONFIG["supplier"]) == []
+
+
+def test_the_view_adds_a_column_for_each_line_flag_and_the_total():
+    source = CONFIG["purchase_order"]
+    flags = [check for check in build_checks(source) if check.flag]
+
+    *columns, total = line_flag_expressions(source)
+
+    assert columns == [f"{check.flag} AS `{check.passes}`" for check in flags]
+    assert total == (
+        "aggregate(`lines`, CAST(0 AS DECIMAL(18,2)), (total, line) -> "
+        "try_cast(total + line.`line_amount` AS DECIMAL(18,2))) AS `total_amount`"
+    )
+
+
+def test_the_header_table_leaves_out_the_lines_and_their_flags():
+    source = CONFIG["purchase_order"]
+
+    excluded = columns_not_in_target(source)
+
+    assert "lines" in excluded
+    assert {check.passes for check in build_checks(source) if check.flag} <= set(excluded)
+    assert "total_amount" not in excluded
+
+
+def test_exploded_lines_carry_the_key_the_sequence_and_provenance():
+    assert exploded_line_expressions(CONFIG["purchase_order"]) == (
+        ["`po_id`", "`updated_at`", "_source_file", "_ingested_at", "explode(`lines`) AS line"],
+        ["`po_id`", "line.*", "`updated_at`", "_source_file", "_ingested_at"],
+    )
 
 
 def test_the_raw_struct_keeps_values_as_read():
