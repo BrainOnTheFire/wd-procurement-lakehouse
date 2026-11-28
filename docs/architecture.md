@@ -37,7 +37,7 @@ Plus Unity Catalog **Lineage** on every table, for free.
 | Component | Owns | Does not own |
 |---|---|---|
 | **Data generator** (job `generate_data`) | writes day0 / delta files into `ops.landing` and `expected_rejections.json` into `ops.manifests`; plain Python (stdlib + pyarrow), no Spark | anything downstream |
-| **Pipeline** | bronze → silver → gold, incremental state (checkpoints), data-quality expectations, quarantine tables, SCD-1/SCD-2 | run bookkeeping, cross-run reports |
+| **Pipeline** | bronze → silver → gold, incremental state (checkpoints), data-quality expectations, quarantine tables, SCD-1/SCD-2, the record of its own package (`ops.pipeline_package`) | run bookkeeping, cross-run reports |
 | **Job** | trigger, task order, conditions, retries, `max_concurrent_runs: 1`, notifications | data transformations |
 | **`reconcile` task** (Python) | per-file reconciliation, `ops.ingestion_log`, `ops.run_log`, reading expectation metrics from the pipeline **event log**; fails the job on mismatch | modifying business tables |
 
@@ -49,7 +49,7 @@ or reports on a run lives in Python tasks.**
 | Object | Name (prod target) | Purpose |
 |---|---|---|
 | Catalog | `${catalog}` (bundle variable; default = `procurement`, a dedicated catalog) | holds all project schemas; shared by `dev` and `prod` |
-| Schemas | `bronze`, `silver`, `gold`, `ops` | pipeline publishes to bronze/silver/gold; Python tasks own `ops` |
+| Schemas | `bronze`, `silver`, `gold`, `ops` | pipeline publishes to bronze/silver/gold; Python tasks own `ops`, except `pipeline_package`, which the pipeline publishes |
 | Volume | `ops.landing` | incoming files: `landing/<source>/<source>_<yyyyMMdd_HHmmss>.<ext>` |
 | Volume | `ops.manifests` | generator manifests: `manifests/<run>/expected_rejections.json` |
 
@@ -104,6 +104,8 @@ development mode, so the `dev` target overrides it (`presets.pipelines_developme
   workspace files that a deploy syncs. It might keep development mode and warm compute. The
   pipeline would have to add the source path and list the package dependencies itself, and whether
   changed imports are picked up on warm compute would need the same check.
+
+The [package record and check](#package-record-and-check) would show it if old code ran again.
 
 ## 4. Metadata-driven pipeline
 
@@ -377,7 +379,9 @@ gave against an incremental refresh include `EXPECTATIONS_NOT_SUPPORTED` (`fct_s
 new delta into existing views was not observed. The results do not depend on the refresh type,
 and at this size a complete recompute is cheap.
 
-## 6. Operational tables (`ops`, written by the `reconcile` task)
+## 6. Operational tables (`ops`)
+
+The `reconcile` task writes these:
 
 | Table | Grain | Key columns |
 |---|---|---|
@@ -413,6 +417,50 @@ rejected. Limits:
 - a missing **optional** column is not detected: its values are simply `NULL`;
 - a file whose rows all leave the same required column empty is rejected too, for example a one-row
   file with one blank value. The two cases look the same in bronze.
+
+### Package record and check
+
+The pipeline itself writes one more table: `ops.pipeline_package`, a materialized view with one
+row ([columns](data_model.md#7-package-record)). It says which `procurement` package the update
+that last refreshed it had imported.
+
+1. **Build:** a Hatch build hook ([hatch_build.py](../hatch_build.py)) adds
+   `procurement/_build_info.py` to the wheel, not to the source tree: a SHA-256 over the relative
+   path and the bytes of every package file, the git sha, a dirty flag and the build time. Editable
+   installs get none and read as `unbuilt`.
+2. **Record:** [package.py](../src/procurement/pipeline/package.py) takes the values from the
+   **imported** `_build_info` module. The pipeline source files and `conf/` come from the synced
+   workspace files, so a value read from there or from the pipeline configuration could look
+   current while old package code runs. Package metadata (`importlib.metadata`) is read from the
+   installed files, which can be newer than a module already in memory.
+3. **Expected value:**
+   [deployed_package.py](../src/procurement/ops/deployed_package.py) reads the hash from the wheel
+   in the deployed pipeline settings. It parses the file and does not run it.
+4. **Check:**
+   [stage7a_package_checks.sql](../tests/integration/stage7a_package_checks.sql) is OK only for
+   exactly one row whose hash is a SHA-256 and equals the expected one.
+
+**Why a content hash:** the git sha is the same for two deploys of one commit with different
+uncommitted changes, and the pipeline's wheel has the same version and file name on every deploy.
+The hash differs when the package files differ, and the same files give the same hash. It is read
+from inside the wheel, not from a version label: in the patched wheel, which the jobs use,
+`dynamic_version` replaces any local version label with a timestamp.
+
+Checked on `dev` (2026-11-28) with two builds of one commit, both with uncommitted changes:
+
+| Step | Deployed hash | Recorded hash | Check |
+|---|---|---|---|
+| deploy 1 and update | H1 | H1 | OK |
+| deploy 2, no update | H2 | H1 | NOT OK |
+| update | H2 | H2 | OK |
+
+**What the check does not show:**
+- The record is a flow of its own. It does not prove that every other table of the same update was
+  refreshed, so check the state of the update too.
+- The hash covers the package files only: not `conf/`, and not the copies of the pipeline source
+  files that Lakeflow runs from the workspace files.
+- Deploying identical package code again keeps the hash, so the check can be OK before any update
+  has run that deploy.
 
 ## 7. Re-runs and idempotency
 
