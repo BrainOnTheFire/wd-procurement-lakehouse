@@ -19,6 +19,9 @@ resources:
             path: ../src/procurement/pipeline/silver.py
         - file:
             path: ../src/procurement/pipeline/gold.py
+        # Not a layer: records which package code the update ran.
+        - file:
+            path: ../src/procurement/pipeline/package.py
 
       environment:
         dependencies:
@@ -30,6 +33,7 @@ resources:
         procurement.landing_path: /Volumes/${var.catalog}/${var.schema_prefix}ops/landing
         procurement.silver_schema: ${var.catalog}.${var.schema_prefix}silver
         procurement.gold_schema: ${var.catalog}.${var.schema_prefix}gold
+        procurement.ops_schema: ${var.catalog}.${var.schema_prefix}ops
         # Gold compares SCD-2 timestamps with business dates by day, which depends on the time
         # zone. UTC is the serverless default; set here so that it does not depend on it.
         spark.sql.session.timeZone: UTC
