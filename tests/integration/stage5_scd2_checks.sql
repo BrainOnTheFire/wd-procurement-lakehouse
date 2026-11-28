@@ -2,15 +2,16 @@
 -- With another catalog or target, replace `procurement` and `dev_`.
 -- Every query returns a `result` column, and every row must say OK.
 --
--- Data: scale small, seed 42. Run them twice: after day0 + delta 1 have gone through the
--- pipeline, and again after delta 2. Expected values come from the manifests and from the
--- clean tables, so the same statements work both times. Every manifest in the Volume must
--- belong to a run that the pipeline has loaded; query 1 shows whether that is so.
+-- Data: scale small, seed 42, after day0 + delta 1 (+ delta 2, + delta 3) have gone through
+-- the pipeline. Expected values come from the manifests and from the clean tables, so the same
+-- statements work after each delta. The counts in the comments are given up to delta 3. Every
+-- manifest in the Volume must belong to a run that the pipeline has loaded; query 1 shows
+-- whether that is so.
 
 -- 1. Per file of the four dimensions: the manifest's records = bronze = clean + quarantine,
 --    and the quarantined rows are as many as the manifest's QUARANTINED entries.
---    Expected: 7 rows after delta 1, 11 after delta 2, all OK. Only supplier delta files have
---    quarantined rows (3 each).
+--    Expected: 7 rows after delta 1, 11 after delta 2, 13 after delta 3, all OK. Only supplier
+--    delta files have quarantined rows (3 each).
 WITH manifests AS (
   SELECT files, rejections
   FROM read_files(
@@ -84,8 +85,8 @@ ORDER BY source, file;
 --    NEW_VERSION: a current version with the new payment terms starts at the new updated_at,
 --      and the version that ends there has the old terms.
 --    NO_NEW_VERSION (only contact_email changed): no version starts at the new updated_at, and
---      the version that covers that time has the new email. After delta 2 the delta-1 email
---      change of SUP-00019 is on its closed version.
+--      the version that covers that time has the new email. From delta 2 on, the delta-1 email
+--      change of SUP-00019 is on a closed version.
 --    CURRENT_VERSION_UNCHANGED (stale record): a history version runs from its updated_at to
 --      the previous one, and the current version still has the previous values.
 WITH manifests AS (
@@ -162,7 +163,8 @@ ORDER BY run, change_type;
 --        CURRENT_VERSION_UNCHANGED). An email-only change adds none.
 --      the others: the distinct updated_at values of the key in silver_<source>_clean. Every
 --        change the generator makes to them touches a tracked column.
---    Expected: all OK. supplier lists 2 keys after delta 1 and 4 after delta 2.
+--    Expected: all OK. supplier lists 2 keys after delta 1, 4 after delta 2 and 6 after
+--    delta 3.
 WITH manifests AS (
   SELECT explode(expected_changes) AS entry
   FROM read_files(
@@ -229,11 +231,11 @@ ORDER BY source, key;
 --    where the next one starts (no gap, no overlap) and the last one is open; neighbouring
 --    versions differ in a tracked column.
 --    Expected: 4 rows, all OK. silver_rows / current_rows:
---                      after delta 1   after delta 2
---      cost_center       11 / 10         12 / 10
---      location           5 / 5           6 / 5
---      spend_category    13 / 12         14 / 12
---      supplier          33 / 31         36 / 32
+--                      after delta 1   after delta 2   after delta 3
+--      cost_center       11 / 10         12 / 10         13 / 10
+--      location           5 / 5           6 / 5           6 / 5
+--      spend_category    13 / 12         14 / 12         14 / 12
+--      supplier          33 / 31         36 / 32         39 / 33
 WITH versions AS (
   SELECT 'location' AS source, location_id AS key, __START_AT AS start_at, __END_AT AS end_at,
     to_json(struct(location_name, country_code, city, region, address_line1, postal_code,
