@@ -42,23 +42,6 @@ pytestmark = [
 CONFIG = load_sources(Path(__file__).parents[2] / "conf" / "sources.yml")
 
 
-@pytest.fixture(scope="module")
-def spark():
-    from pyspark.sql import SparkSession
-
-    session = (
-        SparkSession.builder.master("local[1]")
-        .appName("test_rules")
-        .config("spark.ui.enabled", "false")
-        .config("spark.sql.shuffle.partitions", "1")
-        # Databricks serverless runs in ANSI mode: a plain cast would fail, not give NULL.
-        .config("spark.sql.ansi.enabled", "true")
-        .getOrCreate()
-    )
-    yield session
-    session.stop()
-
-
 def literal(value: str | tuple | None, data_type=None) -> str:
     """A bronze value in SQL. A tuple gives the fields of a STRUCT, in schema order."""
     if isinstance(value, list):

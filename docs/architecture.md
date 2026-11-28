@@ -272,10 +272,43 @@ and deletes none: a line that a newer version of the PO no longer has would stay
 generator never removes lines.
 
 ### gold — materialized views
-- `fct_spend` — invoices joined to supplier / cost center **as of the business date**
-  (`invoice_date BETWEEN __START_AT AND COALESCE(__END_AT, '9999-12-31')`), amounts in USD via `exchange_rate`.
+- `fct_spend` — invoices joined to supplier / cost center **as of the business date**, amounts in
+  USD via `exchange_rate`.
 - `supplier_payment_performance` — days-to-pay, on-time % vs payment terms.
 - `spend_by_category_month` — spend rolled up through the category hierarchy.
+
+Columns and metric definitions: [data_model.md §6](data_model.md#6-gold-marts). The queries are
+plain SQL in [marts.py](../src/procurement/pipeline/marts.py), so
+[local tests](../tests/unit/test_marts_spark.py) run the same SQL as the pipeline.
+
+**Point-in-time join.** A business date is a `DATE`, `__START_AT` / `__END_AT` are timestamps.
+They are compared by day:
+
+```sql
+to_date(v.__START_AT) <= business_date
+AND (v.__END_AT IS NULL OR business_date < to_date(v.__END_AT))
+```
+
+- The supplier is read as of `invoice_date`, the cost center as of the `order_date` of the PO.
+- The start day is included, the end day is not. A change applies to the documents of its own
+  day, whatever its time (the generator does the same when it sets `due_date`).
+- Of two versions that start on one day, the earlier one has an empty range, so at most one
+  version matches. `BETWEEN __START_AT AND __END_AT` would not do: both ends are included, so a
+  document of a day on which a version changes at midnight would match two versions.
+- **No matching version** (a document dated before the first one): the row stays, the columns of
+  that dimension are `NULL`, and a warn-only expectation counts it. No other version is used
+  instead.
+- **Time zone:** the day of a timestamp depends on the session time zone, so the pipeline
+  configuration pins `spark.sql.session.timeZone` to `UTC`, as the local tests do.
+- **Restatement:** a record that arrives late is filed into the history, so it can change gold
+  rows of the days that its version covers. A change with a newer `updated_at` does not affect
+  documents of earlier days.
+
+**Warnings.** Gold expectations only warn; no row is dropped. `fct_spend` reports a missing
+supplier version, cost center version or exchange rate, and `spend_by_category_month` an amount
+without a rate. The payment checks (a payment before its invoice date, or in another currency)
+need columns that the payment mart does not have, so they are on the temporary view
+`invoice_payment_checks`, one row per payment, which feeds that mart.
 
 ## 6. Operational tables (`ops`, written by the `reconcile` task)
 
