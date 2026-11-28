@@ -77,6 +77,7 @@ Plus Unity Catalog **Lineage** on every table, for free.
 | **Job** | trigger, task order, conditions, retries, `max_concurrent_runs: 1`, notifications | data transformations |
 | **`reconcile` task** (Python) | per-file reconciliation, `ops.ingestion_log`, `ops.run_log`, reading expectation metrics from the pipeline **event log**; fails on a mismatch, a rejected file or a failed pipeline update | modifying business tables |
 | **`notify_on_failure` task** (Python) | its `ops.run_log` row; fails on purpose so that the run fails and the job sends its email | sending anything itself |
+| **Job `smoke`** (Python) | read-only [health checks](#smoke-checks) of a deployed target, run by hand or by CD | writing any table |
 
 Rule of thumb: **anything that transforms business data lives in the pipeline; anything that observes
 or reports on a run lives in Python tasks.**
@@ -590,6 +591,31 @@ Checked on `dev` (2026-11-28) with two builds of one commit, both with uncommitt
   files that Lakeflow runs from the workspace files.
 - Deploying identical package code again keeps the hash, so the check can be OK before any update
   has run that deploy.
+
+### Smoke checks
+
+The job `smoke` ([jobs.yml](../resources/jobs.yml)) says whether a deployed target is healthy
+([smoke_checks.py](../src/procurement/ops/smoke_checks.py)). It runs after a `procurement_ingest`
+run, takes the expected content hash as a job parameter, only reads tables, and has no trigger.
+All checks run, and the task fails if any of them does. CD is meant to run it (stage 9). A
+`procurement_ingest` run without new files checks no file, so its success says little about the
+tables.
+
+| Check | OK when |
+|---|---|
+| `package` | `ops.pipeline_package` has exactly one row, and its hash is a SHA-256 that equals the expected one (the rule of the [package check](#package-record-and-check)) |
+| `bronze` | every source of `sources.yml` has rows in its bronze table |
+| `fct_spend` | it has rows, one `invoice_id` each, and as many as silver `supplier_invoice` |
+| `ingestion_log` | it has rows, none is `MISMATCH`, and each satisfies the reconciliation rule |
+
+- **Any data:** the checks compare tables with each other and hold no counts of a certain delta.
+  `REJECTED` rows are allowed, so a bad file of a demo does not fail every later smoke run.
+- **Not a data test:** values, SCD-2 history and the point-in-time join are covered by the stage
+  checks in [tests/integration/](../tests/integration/).
+- **Hash limit:** after a deploy with unchanged package files the hash check can pass on the row of
+  an earlier update. The row's `recorded_at` is printed and not checked, because whether an update
+  without new data refreshes it has not been verified.
+- **Tested locally only** until a run on a deployed target is recorded here.
 
 ## 7. Re-runs and idempotency
 

@@ -71,6 +71,39 @@ resources:
             dependencies:
               - ../dist/*.whl
 
+    # Read-only checks of a deployed target, after a procurement_ingest run (CD runs it).
+    smoke:
+      name: smoke
+      max_concurrent_runs: 1
+
+      # The hash that `python -m procurement.ops.deployed_package` prints:
+      #   databricks bundle run smoke -t dev --params expected_content_hash=<hash>
+      # Without it the package check fails.
+      parameters:
+        - name: expected_content_hash
+          default: unset
+
+      tasks:
+        - task_key: smoke
+          # A retry would only delay the failure of a check.
+          max_retries: 0
+          disable_auto_optimization: true
+          environment_key: default
+          spark_python_task:
+            python_file: ../jobs/smoke.py
+            parameters:
+              - --catalog=${var.catalog}
+              - --schema-prefix=${var.schema_prefix}
+              - --sources-path=${workspace.file_path}/conf/sources.yml
+              - --expected-content-hash={{job.parameters.expected_content_hash}}
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "3" # Python 3.12, as in .python-version
+            dependencies:
+              - ../dist/*.whl
+
     # Run once per target before the other jobs; running it again changes nothing.
     setup:
       name: setup
