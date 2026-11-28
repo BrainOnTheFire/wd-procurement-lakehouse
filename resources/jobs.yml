@@ -9,8 +9,8 @@ resources:
         enabled: true # a run that cannot start yet waits instead of being skipped
 
       trigger:
-        # Development mode pauses triggers unless the resource says otherwise.
-        pause_status: UNPAUSED
+        # PAUSED on dev, UNPAUSED on prod (databricks.yml).
+        pause_status: ${var.ingest_trigger_pause_status}
         file_arrival:
           url: /Volumes/${var.catalog}/${var.schema_prefix}ops/landing/
           # generate_data writes file by file: start only after 60 quiet seconds.

@@ -22,12 +22,18 @@ variables:
     default: procurement
   schema_prefix:
     description: Prefix for schema names, separating environments in one workspace.
+  ingest_trigger_pause_status:
+    description: >-
+      PAUSED or UNPAUSED: the file arrival trigger of procurement_ingest. Paused unless a target
+      says otherwise, to save quota. For a demo or a test on dev:
+      databricks bundle deploy -t dev --var ingest_trigger_pause_status=UNPAUSED
+    default: PAUSED
 
 targets:
   dev:
     default: true
-    # Prefixes deployed resource names with the user name and pauses triggers, except where a
-    # resource unpauses its own (procurement_ingest).
+    # Prefixes deployed resource names with the user name and pauses triggers. A pause_status
+    # that a resource sets itself wins: for procurement_ingest it is a variable, PAUSED here.
     mode: development
     presets:
       # Pipeline development mode keeps compute warm, and warm compute kept running the package
@@ -43,3 +49,5 @@ targets:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
     variables:
       schema_prefix: ""
+      # Production reacts to arriving files; nothing writes to its landing Volume by itself.
+      ingest_trigger_pause_status: UNPAUSED

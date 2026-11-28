@@ -23,8 +23,22 @@ Defined in [jobs.yml](../resources/jobs.yml).
 
 - **Trigger:** it watches `ops.landing/` with its subfolders and starts a run after 60 seconds
   without new files (`wait_after_last_change_seconds`, the smallest value allowed), because
-  `generate_data` writes one file after another. The `dev` target pauses triggers (development
-  mode), so the job sets `pause_status: UNPAUSED` itself.
+  `generate_data` writes one file after another.
+- **Paused on `dev` by default**, to save quota: otherwise every file in `landing` starts a run.
+  `pause_status` is the bundle variable `ingest_trigger_pause_status`
+  ([databricks.yml](../databricks.yml)), `PAUSED` by default. For a demo or a test, deploy with
+  the trigger on; the next deploy without `--var` pauses it again:
+
+  ```bash
+  databricks bundle deploy -t dev --var ingest_trigger_pause_status=UNPAUSED
+  ```
+
+  The job sets `pause_status` itself, which wins over what development mode does to triggers, so
+  the variable also works on `dev`. A run started by hand works whether paused or not.
+- **`prod` is `UNPAUSED`:** reacting to arriving files is what the job is for, and nothing writes
+  to the `prod` landing Volume by itself, so an idle trigger starts no runs. `prod` is not
+  deployed yet. A smoke run in stage 9 that drops files there would also start a triggered run,
+  so it has to wait for that run instead of starting a second one.
 - **Run status:** Databricks judges a job run by its
   [leaf tasks](https://docs.databricks.com/aws/en/jobs/monitor). If `notify_on_failure`
   succeeded after a failed task, the run would be "Succeeded with failures", which
@@ -35,7 +49,8 @@ Defined in [jobs.yml](../resources/jobs.yml).
   fails after a failed pipeline update, so either one is enough to start the notification.
 - **Email:** the Python task sends nothing. The email is the job's
   `email_notifications.on_failure`, to the user who deployed the bundle
-  (`${workspace.current_user.userName}`), so no address is in the repository.
+  (`${workspace.current_user.userName}`), so no address is in the repository. It is delivered on
+  Free Edition ([checked on `dev`](#checked-on-dev-2026-11-28)).
 - **Retries:** the two Python tasks have none (`max_retries: 0`,
   `disable_auto_optimization: true`). The pipeline task keeps the defaults.
 
@@ -515,7 +530,10 @@ about 5 minutes after the trigger was first deployed, the files already there st
 - In the failed runs `reconcile` failed, `notify_on_failure` ran and failed, and the run was
   `FAILED`. In the successful runs `notify_on_failure` was `EXCLUDED` and the run `SUCCESS`.
   Every task that ran did so once, with one pipeline update per run.
+- **Both failed runs sent their email** on Free Edition: the recipient received one for each, at
+  about 12:19 and 12:27 UTC, the times at which the runs of deltas 6 and 7 ended.
 - The rejected files of deltas 6 and 7 did not fail the run of delta 8.
+- These runs had the trigger unpaused. It has been paused by default on `dev` since then.
 - `event_log()` works from the serverless job task. The run without new files stored 3 metric
   rows, the runs of deltas 5–8 between 112 and 124.
 - Delta 5 and delta 7 each sent a stale `supplier` record that an earlier delta had sent, as an
@@ -525,9 +543,9 @@ about 5 minutes after the trigger was first deployed, the files already there st
   ([stage 8](../tests/integration/stage8_job_ops_checks.sql)).
 - Runs with the pipeline task only took 203 s (one run), runs of the full job 248–312 s.
 
-**Not verified:** delivery of the failure email on Free Edition; files that arrive while a run is
-active (including their deferral by `reconcile`); `SCHEMA_DRIFT`; a failed pipeline update and a
-`MISMATCH`, which are covered by local tests only.
+**Not verified:** files that arrive while a run is active (including their deferral by
+`reconcile`); `SCHEMA_DRIFT`; a failed pipeline update and a `MISMATCH`, which are covered by
+local tests only.
 
 ### Package record and check
 
@@ -590,7 +608,7 @@ Checked on `dev` (2026-11-28) with two builds of one commit, both with uncommitt
 | Serverless only | serverless pipeline + serverless job tasks; no cluster config |
 | ≤ 5 concurrent job tasks | job has 3 tasks; parallelism lives inside the pipeline |
 | One active pipeline per type | exactly one pipeline holds all layers |
-| Limited outbound internet | generator uses the stdlib + pyarrow only; no downloads at runtime; no task sends mail, the job's own failure notification does (delivery not verified) |
+| Limited outbound internet | generator uses the stdlib + pyarrow only; no downloads at runtime; no task sends mail, the job's own failure notification does (delivered on `dev`, 2026-11-28) |
 | Fair-usage quota | demo-sized volumes (data_model.md), `small` scale for tests |
 | Single workspace | dev/prod via bundle targets + schema prefix |
 

@@ -150,11 +150,18 @@ it ([how it works](docs/architecture.md#6-operational-tables-ops)):
 3. `notify_on_failure` runs after a failure and fails on purpose, so that the run fails and the
    job sends its failure email to the user who deployed it.
 
-**On `dev` the file arrival trigger is on:** any new file in `ops.landing` starts a run, also one
-that `generate_data` writes. The job can be started by hand too:
+**On `dev` the file arrival trigger is paused**, to save quota (`prod` has it on). Start the job
+by hand:
 
 ```bash
 databricks bundle run procurement_ingest -t dev
+```
+
+For a demo or a test, deploy with the trigger on. Then any new file in `ops.landing` starts a run,
+also one that `generate_data` writes:
+
+```bash
+databricks bundle deploy -t dev --var ingest_trigger_pause_status=UNPAUSED
 ```
 
 To see a failing run, add a bad file to a delta that has not been generated yet:
@@ -162,6 +169,8 @@ To see a failing run, add a bad file to a delta that has not been generated yet:
 ```bash
 databricks bundle run generate_data -t dev --params run=delta,day=9,bad_file=missing_column
 ```
+
+Afterwards, pause the trigger again with a normal `databricks bundle deploy -t dev`.
 
 #### Package check
 

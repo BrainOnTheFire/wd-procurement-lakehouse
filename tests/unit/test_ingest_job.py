@@ -65,9 +65,21 @@ def test_manifests_are_written_outside_the_watched_path(jobs, job, target):
     assert not f"{resolve(manifests, target)}/".startswith(watched)
 
 
-def test_the_trigger_is_not_paused_by_development_mode(job):
-    # `mode: development` pauses triggers; a setting of the resource itself overrides that.
-    assert job["trigger"]["pause_status"] == "UNPAUSED"
+def test_the_pause_status_of_the_trigger_is_a_bundle_variable(job):
+    # A setting of the resource itself overrides what `mode: development` does to triggers, so
+    # the variable decides on every target, also with `--var` on dev.
+    assert job["trigger"]["pause_status"] == "${var.ingest_trigger_pause_status}"
+
+
+@pytest.mark.parametrize(("target", "status"), [("dev", "PAUSED"), ("prod", "UNPAUSED")])
+def test_the_trigger_is_live_by_default_on_prod_only(job, target, status):
+    assert resolve(job["trigger"]["pause_status"], target) == status
+
+
+def test_a_new_target_starts_with_a_paused_trigger():
+    variable = load_yaml("databricks.yml")["variables"]["ingest_trigger_pause_status"]
+
+    assert variable["default"] == "PAUSED"
 
 
 def test_the_trigger_waits_until_the_files_stop_arriving(job):
