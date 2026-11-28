@@ -469,7 +469,7 @@ is stored. It also fails if `ingest_pipeline` did not succeed. A failure runs
   a failed update such a file gets no row.
 - **Unresolved:** a logged file that has no rows now (a `MISMATCH`, for example during a full
   refresh) keeps its row, and the task fails. If its rows never come back, someone has to clear
-  the row (runbook, stage 9).
+  the row ([runbook](runbook.md#unresolved-mismatch)).
 - Files outside the source folders, and names that start with `_` or `.`, are skipped. That Auto
   Loader skips the same names was not checked.
 - The first run of the job logs all earlier files under its own run id.
@@ -691,7 +691,9 @@ others on every run.
 - The pipeline is **triggered** (not continuous): each job run processes only new files, then stops.
 - Re-running does not re-read files — Auto Loader state is kept by the pipeline.
 - AUTO CDC with `SEQUENCE BY` makes re-applied or out-of-order records safe.
-- Full rebuild = pipeline **full refresh** (documented runbook step), optionally per table.
+- Full rebuild = pipeline **full refresh** ([runbook](runbook.md#full-refresh)). It has not been
+  run yet. Because reconciled files keep a final status, the rebuilt tables are checked only if
+  their log rows are reopened first.
 - Job `max_concurrent_runs: 1` with queueing on — a run that cannot start yet waits instead of
   overlapping or being skipped (the original integration had no working concurrency guard). What
   a file arrival during a run does is not documented and was not tested.
