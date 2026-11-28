@@ -71,15 +71,19 @@ def test_the_pause_status_of_the_trigger_is_a_bundle_variable(job):
     assert job["trigger"]["pause_status"] == "${var.ingest_trigger_pause_status}"
 
 
-@pytest.mark.parametrize(("target", "status"), [("dev", "PAUSED"), ("prod", "UNPAUSED")])
-def test_the_trigger_is_live_by_default_on_prod_only(job, target, status):
-    assert resolve(job["trigger"]["pause_status"], target) == status
+@pytest.mark.parametrize("target", ["dev", "prod"])
+def test_the_trigger_is_paused_by_default_on_every_target(job, target):
+    assert resolve(job["trigger"]["pause_status"], target) == "PAUSED"
 
 
-def test_a_new_target_starts_with_a_paused_trigger():
-    variable = load_yaml("databricks.yml")["variables"]["ingest_trigger_pause_status"]
+def test_only_the_variable_default_sets_the_pause_status():
+    # A target that set it would unpause every deploy of that target. A new target inherits the
+    # paused default.
+    bundle = load_yaml("databricks.yml")
 
-    assert variable["default"] == "PAUSED"
+    assert bundle["variables"]["ingest_trigger_pause_status"]["default"] == "PAUSED"
+    for target in bundle["targets"].values():
+        assert "ingest_trigger_pause_status" not in target.get("variables", {})
 
 
 def test_the_trigger_waits_until_the_files_stop_arriving(job):

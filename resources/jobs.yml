@@ -9,7 +9,7 @@ resources:
         enabled: true # a run that cannot start yet waits instead of being skipped
 
       trigger:
-        # PAUSED on dev, UNPAUSED on prod (databricks.yml).
+        # PAUSED on every target, unless a deploy passes --var (databricks.yml).
         pause_status: ${var.ingest_trigger_pause_status}
         file_arrival:
           url: /Volumes/${var.catalog}/${var.schema_prefix}ops/landing/

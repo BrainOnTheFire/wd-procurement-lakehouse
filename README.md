@@ -150,8 +150,8 @@ it ([how it works](docs/architecture.md#6-operational-tables-ops)):
 3. `notify_on_failure` runs after a failure and fails on purpose, so that the run fails and the
    job sends its failure email to the user who deployed it.
 
-**On `dev` the file arrival trigger is paused**, to save quota (`prod` has it on). Start the job
-by hand:
+**The file arrival trigger is paused by default on `dev` and `prod`**, to save quota. Start the
+job by hand:
 
 ```bash
 databricks bundle run procurement_ingest -t dev

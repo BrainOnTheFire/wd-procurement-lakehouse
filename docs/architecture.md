@@ -24,10 +24,11 @@ Defined in [jobs.yml](../resources/jobs.yml).
 - **Trigger:** it watches `ops.landing/` with its subfolders and starts a run after 60 seconds
   without new files (`wait_after_last_change_seconds`, the smallest value allowed), because
   `generate_data` writes one file after another.
-- **Paused on `dev` by default**, to save quota: otherwise every file in `landing` starts a run.
-  `pause_status` is the bundle variable `ingest_trigger_pause_status`
-  ([databricks.yml](../databricks.yml)), `PAUSED` by default. For a demo or a test, deploy with
-  the trigger on; the next deploy without `--var` pauses it again:
+- **Paused by default on `dev` and `prod`**, to save quota: otherwise every file in `landing`
+  starts a run, and both targets use the quota of one workspace. `pause_status` is the bundle
+  variable `ingest_trigger_pause_status` ([databricks.yml](../databricks.yml)), `PAUSED` by
+  default; no target overrides it. For a demo or a test, deploy with the trigger on; the next
+  deploy without `--var` pauses it again:
 
   ```bash
   databricks bundle deploy -t dev --var ingest_trigger_pause_status=UNPAUSED
@@ -35,10 +36,9 @@ Defined in [jobs.yml](../resources/jobs.yml).
 
   The job sets `pause_status` itself, which wins over what development mode does to triggers, so
   the variable also works on `dev`. A run started by hand works whether paused or not.
-- **`prod` is `UNPAUSED`:** reacting to arriving files is what the job is for, and nothing writes
-  to the `prod` landing Volume by itself, so an idle trigger starts no runs. `prod` is not
-  deployed yet. A smoke run in stage 9 that drops files there would also start a triggered run,
-  so it has to wait for that run instead of starting a second one.
+- **The cost on `prod`:** reacting to arriving files is what the job is for, but there too it does
+  so only after such a deploy. A run started by hand is exactly one run, as long as nothing writes
+  to the landing Volume while the trigger is on. `prod` is not deployed yet.
 - **Run status:** Databricks judges a job run by its
   [leaf tasks](https://docs.databricks.com/aws/en/jobs/monitor). If `notify_on_failure`
   succeeded after a failed task, the run would be "Succeeded with failures", which
