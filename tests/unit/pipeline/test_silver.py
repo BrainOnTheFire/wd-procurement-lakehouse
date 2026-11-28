@@ -22,7 +22,8 @@ CONFIG = load_sources(SOURCES_PATH)
 SILVER = "test.silver"
 SCD1 = ("currency", "payment_terms", "exchange_rate")
 SCD2 = ("location", "spend_category", "supplier", "cost_center")
-ENABLED = SCD1 + SCD2
+FACTS = ("supplier_invoice", "invoice_payment")
+ENABLED = SCD1 + SCD2 + FACTS
 SELF_REFERENCES = {
     "spend_category": ("parent_category_id", "category_id"),
     "cost_center": ("parent_cost_center_id", "cost_center_id"),
@@ -182,6 +183,14 @@ def test_foreign_keys_are_joined_to_the_distinct_keys_of_the_silver_table(pipeli
     assert drop == ("drop", "_ref_currency_code")
 
 
+def test_a_lookup_in_an_scd2_table_reads_current_versions_only(pipeline, referenced):
+    pipeline.views["validation_supplier_invoice"]()
+
+    supplier, currency = referenced
+    assert supplier.calls[:2] == [("read", f"{SILVER}.supplier"), ("where", "__END_AT IS NULL")]
+    assert [call[0] for call in currency.calls] == ["read", "selectExpr", "distinct"]
+
+
 @pytest.mark.parametrize("name", SELF_REFERENCES)
 def test_a_self_reference_reads_the_keys_of_its_bronze_table(pipeline, referenced, name):
     column, key = SELF_REFERENCES[name]
@@ -205,6 +214,8 @@ def test_silver_tables_do_not_depend_on_each_other_in_a_cycle(pipeline, referenc
 
     assert reads["supplier"] == {"spend_category", "payment_terms", "currency"}
     assert reads["cost_center"] == {"location"}
+    assert reads["supplier_invoice"] == {"supplier", "currency"}
+    assert reads["invoice_payment"] == {"supplier_invoice", "currency"}
     # static_order raises CycleError, also for a table that reads itself.
     assert set(TopologicalSorter(reads).static_order()) == set(ENABLED)
 
@@ -237,13 +248,20 @@ def test_dimensions_keep_history_of_the_tracked_columns(pipeline, name):
     }
 
 
-@pytest.mark.parametrize("name", SCD1)
-def test_silver_is_loaded_by_auto_cdc_from_clean(pipeline, name):
+@pytest.mark.parametrize(
+    ("name", "sequence_by"),
+    [
+        *((name, "_file_modification_time") for name in SCD1),
+        ("supplier_invoice", "updated_at"),
+        ("invoice_payment", "_file_modification_time"),
+    ],
+)
+def test_silver_is_loaded_by_auto_cdc_from_clean(pipeline, name, sequence_by):
     assert pipeline.flows[f"{SILVER}.{name}"] == {
         "target": f"{SILVER}.{name}",
         "source": f"{SILVER}.silver_{name}_clean",
         "keys": list(CONFIG[name].keys),
-        "sequence_by": "_file_modification_time",
+        "sequence_by": sequence_by,
         "stored_as_scd_type": 1,
         "except_column_list": columns_not_in_target(CONFIG[name]),
     }

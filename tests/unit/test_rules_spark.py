@@ -309,6 +309,54 @@ def test_supplier_split_checks_status_and_three_references(spark):
     }
 
 
+def test_supplier_invoice_split_reads_the_xml_names(spark):
+    # InvoiceId, PoId, SupplierId, InvoiceDate, DueDate, Currency, Amount, TaxAmount, Status,
+    # UpdatedAt
+    def invoice(
+        po="PO-0000001",
+        supplier="SUP-00001",
+        invoice_date="2026-01-10",
+        due="2026-02-09",
+        amount="370.00",
+        tax="0.00",
+        status="APPROVED",
+    ):
+        values = ("INV-0000001", po, supplier, invoice_date, due, "EUR", amount, tax, status)
+        return (*values, TIME)
+
+    rows = {
+        "good": invoice(),
+        "non_po": invoice(po=None),
+        "due_same_day": invoice(due="2026-01-10"),
+        "bad_date": invoice(invoice_date="2026-13-45"),
+        "bad_status": invoice(status="APPROVD"),
+        "negative_amount": invoice(amount="-370.00"),
+        "negative_tax": invoice(tax="-0.01"),
+        "due_before_invoice": invoice(due="2026-01-09"),
+        "unknown_supplier": invoice(supplier="SUP-99999"),
+    }
+    known = {"supplier_id": ["SUP-00001"], "currency_code": ["EUR"]}
+
+    clean, quarantined, view = split(spark, CONFIG["supplier_invoice"], rows, known)
+
+    out_of_range = ("OUT_OF_RANGE", "OUT_OF_RANGE (amount > 0 AND tax_amount >= 0)")
+    assert clean == {"good", "non_po", "due_same_day"}
+    assert reasons(quarantined) == {
+        "bad_date": ("BAD_TYPE", "BAD_TYPE:invoice_date"),
+        "bad_status": (
+            "BAD_ENUM",
+            "BAD_ENUM (status IN ('RECEIVED','APPROVED','PAID','DISPUTED','VOID'))",
+        ),
+        "negative_amount": out_of_range,
+        "negative_tax": out_of_range,
+        "due_before_invoice": ("RULE_VIOLATION", "RULE_VIOLATION (due_date >= invoice_date)"),
+        "unknown_supplier": ("UNKNOWN_FK", "UNKNOWN_FK:supplier_id"),
+    }
+    types = dict(view.dtypes)
+    assert (types["due_date"], types["tax_amount"]) == ("date", "decimal(18,2)")
+    assert quarantined["bad_date"]["invoice_date"] == "2026-13-45"
+
+
 def test_a_column_missing_from_the_file_fails_every_row(spark):
     """What stage 8 relies on to reject a file: bronze reads the absent column as NULL."""
     rows = {

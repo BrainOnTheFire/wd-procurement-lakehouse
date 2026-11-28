@@ -159,11 +159,19 @@ supplier_invoice:
     TaxAmount: tax_amount
     Status: status
     UpdatedAt: updated_at
+  types:
+    {invoice_date: DATE, due_date: DATE, amount: "DECIMAL(18,2)", tax_amount: "DECIMAL(18,2)",
+     updated_at: TIMESTAMP}
+  optional_columns: [po_id] # non-PO invoices leave PoId out
   keys: [invoice_id]
   load_type: scd1
   sequence_by: updated_at
+  rules:
+    BAD_ENUM: "status IN ('RECEIVED','APPROVED','PAID','DISPUTED','VOID')"
+    OUT_OF_RANGE: "amount > 0 AND tax_amount >= 0"
+    RULE_VIOLATION: "due_date >= invoice_date"
   foreign_keys:
-    po_id: purchase_order
+    # po_id -> purchase_order is added together with the silver table of purchase_order.
     supplier_id: supplier
     currency_code: currency
 
@@ -175,6 +183,9 @@ invoice_payment:
   keys: [payment_id]
   load_type: scd1
   sequence_by: _file_modification_time
+  rules:
+    BAD_ENUM: "payment_method IN ('ACH','WIRE','CARD','CHECK')"
+    OUT_OF_RANGE: "amount > 0"
   foreign_keys:
     invoice_id: supplier_invoice
     currency_code: currency

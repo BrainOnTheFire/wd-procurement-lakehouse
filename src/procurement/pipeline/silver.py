@@ -20,6 +20,7 @@ from procurement.pipeline.columns import (
     quarantine_expressions,
     quarantine_table_name,
     reference_alias,
+    reference_condition,
     reference_lookup,
     silver_table_name,
     validation_expressions,
@@ -36,7 +37,7 @@ from procurement.rules import (
 )
 
 # Sources that have a silver table so far. A source can be added once every table it
-# references is here. Stage 6 adds the facts.
+# references is here.
 SILVER_SOURCES = (
     "currency",
     "payment_terms",
@@ -45,6 +46,8 @@ SILVER_SOURCES = (
     "spend_category",
     "supplier",
     "cost_center",
+    "supplier_invoice",
+    "invoice_payment",
 )
 
 spark = SparkSession.builder.getOrCreate()
@@ -62,10 +65,12 @@ def define_validation_view(source: SourceConfig, all_sources: dict, silver_schem
         for column in source.foreign_keys:
             alias = reference_alias(column)
             table, key_expression = reference_lookup(source, column, all_sources, silver_schema)
-            # Distinct: bronze and SCD-2 tables have several rows per key, which must not
-            # repeat ours. Nothing is ever deleted, so every key of an SCD-2 table has a
-            # current row.
-            keys = spark.read.table(table).selectExpr(key_expression).distinct()
+            referenced = spark.read.table(table)
+            condition = reference_condition(source, column, all_sources)
+            if condition:
+                referenced = referenced.where(condition)
+            # Distinct: bronze has several rows per key, which must not repeat ours.
+            keys = referenced.selectExpr(key_expression).distinct()
             rows = (
                 rows.join(keys, rows[column] == keys[alias], "left")
                 .selectExpr("*", f"{fk_flag_expression(column)} AS {fk_flag_column(column)}")

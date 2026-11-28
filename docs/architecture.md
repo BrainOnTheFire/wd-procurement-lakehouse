@@ -151,8 +151,9 @@ changed. `try_cast` follows Spark's parsing, which also accepts some short forms
 row, keeps the values as read in a `_raw` struct, and left-joins the **distinct** keys of every
 referenced silver table into an `fk_ok_<column>` flag (→ reason `UNKNOWN_FK`; an empty reference
 passes and is left to the null checks). A reference of a source to itself is the exception (below).
-An SCD-2 table is not filtered on `__END_AT`: nothing is ever deleted, so every key in it has a
-current row. [rules.py](../src/procurement/rules.py) then builds the checks, which produce two
+A reference to an SCD-2 table reads its current versions only (`__END_AT IS NULL`). Nothing is ever
+deleted, so every key has a current version and the filter does not change the result; it states
+the intent and reads fewer rows. [rules.py](../src/procurement/rules.py) then builds the checks, which produce two
 outputs:
 - `silver_<source>_clean` — streaming table with `@dp.expect_all_or_drop(checks)`; only valid rows.
   An expectation can only use columns of its own table, so this table also holds `_raw` and the

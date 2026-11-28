@@ -78,6 +78,19 @@ def reference_lookup(
     return table, f"{value} AS `{reference_alias(column)}`"
 
 
+def reference_condition(source: SourceConfig, column: str, all_sources: dict) -> str | None:
+    """Filter on the referenced table: only the current versions of an SCD-2 table count.
+
+    Nothing is ever deleted, so every key has a current version: the filter does not change
+    the result, it states the intent and reads fewer rows. A self-reference reads bronze,
+    which has no versions.
+    """
+    target = source.foreign_keys[column]
+    if target != source.name and all_sources[target].load_type == "scd2":
+        return "__END_AT IS NULL"
+    return None
+
+
 def fk_flag_expression(column: str) -> str:
     """True if the foreign key is empty or was found. An empty one is for the null checks."""
     return f"`{column}` IS NULL OR `{reference_alias(column)}` IS NOT NULL"

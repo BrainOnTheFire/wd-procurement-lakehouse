@@ -246,3 +246,42 @@ def required(*columns):
 )
 def test_checks_of_the_scd2_dimensions(name, expected):
     assert [check.name for check in build_checks(CONFIG[name])] == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "supplier_invoice",
+            [
+                "NULL_KEY__invoice_id",
+                "BAD_TYPE__invoice_date",
+                "BAD_TYPE__due_date",
+                "BAD_TYPE__amount",
+                "BAD_TYPE__tax_amount",
+                "BAD_TYPE__updated_at",
+                *required("supplier_id", "invoice_date", "due_date", "currency_code"),
+                *required("amount", "tax_amount", "status", "updated_at"),
+                "BAD_ENUM",
+                "OUT_OF_RANGE",
+                "RULE_VIOLATION",
+                "UNKNOWN_FK__supplier_id",
+                "UNKNOWN_FK__currency_code",
+            ],
+        ),
+        (
+            "invoice_payment",
+            [
+                "NULL_KEY__payment_id",
+                *required("invoice_id", "payment_date", "amount", "currency_code"),
+                *required("payment_method"),
+                "BAD_ENUM",
+                "OUT_OF_RANGE",
+                "UNKNOWN_FK__invoice_id",
+                "UNKNOWN_FK__currency_code",
+            ],
+        ),
+    ],
+)
+def test_checks_of_the_invoice_and_payment_facts(name, expected):
+    assert [check.name for check in build_checks(CONFIG[name])] == expected

@@ -10,6 +10,7 @@ from procurement.pipeline.columns import (
     fk_flag_expression,
     quarantine_expressions,
     raw_struct_expression,
+    reference_condition,
     reference_lookup,
     typed_expressions,
     validation_expressions,
@@ -132,6 +133,42 @@ def test_a_self_reference_uses_the_bronze_path_of_a_renamed_key():
         "bronze_node",
         "`NodeId` AS `_ref_parent_id`",
     )
+
+
+@pytest.mark.parametrize(
+    ("name", "column", "condition"),
+    [
+        ("supplier_invoice", "supplier_id", "__END_AT IS NULL"),
+        ("supplier", "spend_category_id", "__END_AT IS NULL"),
+        ("cost_center", "location_id", "__END_AT IS NULL"),
+        ("supplier_invoice", "currency_code", None),  # snapshot
+        ("invoice_payment", "invoice_id", None),  # scd1
+        ("spend_category", "parent_category_id", None),  # self-reference: bronze
+    ],
+)
+def test_only_current_versions_of_an_scd2_table_are_referenced(name, column, condition):
+    assert reference_condition(CONFIG[name], column, CONFIG) == condition
+
+
+def test_invoice_columns_are_renamed_from_xml_and_typed():
+    source = CONFIG["supplier_invoice"]
+
+    assert source.silver_columns == (
+        "invoice_id",
+        "po_id",
+        "supplier_id",
+        "invoice_date",
+        "due_date",
+        "currency_code",
+        "amount",
+        "tax_amount",
+        "status",
+        "updated_at",
+    )
+    expressions = typed_expressions(source)
+    assert "CASE WHEN trim(`PoId`) != '' THEN `PoId` END AS `po_id`" in expressions
+    assert "try_cast(`TaxAmount` AS DECIMAL(18,2)) AS `tax_amount`" in expressions
+    assert "try_cast(`UpdatedAt` AS TIMESTAMP) AS `updated_at`" in expressions
 
 
 def test_an_empty_foreign_key_is_not_unknown():
