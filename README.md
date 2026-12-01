@@ -4,7 +4,7 @@ An incremental **lakehouse on Databricks Free Edition** for a synthetic procurem
 files into a Volume, and a job loads them through bronze, silver and gold, keeps dimension history,
 sets bad rows aside with a reason, and reports a bad file by email.
 
-A pet project on Databricks Free Edition, inspired by a Workday-ADF integration from my professional work: it’s small and illustrative, complete with CI/CD and tests. All data is synthetic.
+A pet project on Databricks Free Edition, inspired by a typical HR/ERP → cloud data integration: it’s small and illustrative, complete with CI/CD and tests. All data is synthetic.
 
 - **Ingestion:** CSV, JSON (nested), XML and Parquet through Auto Loader, started by a file arrival
   trigger (paused by default, to save quota).

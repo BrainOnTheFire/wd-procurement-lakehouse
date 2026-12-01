@@ -136,7 +136,7 @@ EUR,Euro,2,true
 
 ```csv
 supplier_id,supplier_name,tax_id,country_code,city,address_line1,spend_category_id,payment_terms_code,default_currency_code,status,contact_email,updated_at
-SUP-00042,Northwind Components,AB-1234567,DE,Hamburg,Musterstrasse 5,CAT-021,NET30,EUR,ACTIVE,ap@northwind.example,2026-03-02T10:15:00Z
+SUP-00042,Borcen Components,AB-1234567,DE,Hamburg,Musterstrasse 5,CAT-021,NET30,EUR,ACTIVE,ap@borcen.example,2026-03-02T10:15:00Z
 ```
 
 ### 3.2 `cost_center` — JSON (nested), SCD-2, hierarchy
@@ -192,7 +192,7 @@ line that a newer PO version no longer has would stay (the generator never remov
 
 ```json
 {"po_id":"PO-0001234","supplier_id":"SUP-00042","cost_center_id":"CC-140","order_date":"2026-03-05",
- "currency_code":"EUR","status":"APPROVED","buyer_name":"J. Doe","updated_at":"2026-03-05T12:00:00Z",
+ "currency_code":"EUR","status":"APPROVED","buyer_name":"K. Lumvex","updated_at":"2026-03-05T12:00:00Z",
  "lines":[{"line_no":1,"spend_category_id":"CAT-021","item_description":"Bearings 6204",
            "quantity":200,"unit_price":1.85,"line_amount":370.00}]}
 ```
