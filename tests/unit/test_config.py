@@ -108,7 +108,9 @@ def test_invalid_blocks(changes, message):
 
 
 def test_parquet_may_have_typed_columns():
-    parse_item(format="parquet", schema=VALID["schema"] + ", price DECIMAL(18,2)")
+    source = parse_item(format="parquet", schema=VALID["schema"] + ", price DECIMAL(18,2)")
+
+    assert source.fields[-1].type.name == "DECIMAL(18,2)"
 
 
 def test_types_and_optional_columns():
