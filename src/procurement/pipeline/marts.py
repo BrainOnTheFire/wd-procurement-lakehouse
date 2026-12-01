@@ -11,7 +11,8 @@ SESSION_TIME_ZONE = "UTC"
 # the serverless default `Etc/UTC` fails too: same clock, but the setting did not arrive.
 TIME_ZONE_GUARD_VIEW = "session_time_zone_guard"
 TIME_ZONE_GUARD_QUERY = "SELECT current_timezone() AS tz"
-TIME_ZONE_EXPECTATION = {"session_time_zone_is_utc": f"tz = '{SESSION_TIME_ZONE}'"}
+TIME_ZONE_EXPECTATION = "session_time_zone_is_utc"
+TIME_ZONE_CONDITION = f"tz = '{SESSION_TIME_ZONE}'"
 
 # One row per payment with its invoice. The payment mart reads it, and it carries the payment
 # expectations: an expectation can only use columns of its own dataset.

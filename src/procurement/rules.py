@@ -218,8 +218,8 @@ def reason_code_expression(checks: Sequence[Check]) -> str:
 def reason_detail_expression(checks: Sequence[Check]) -> str:
     """Every failing check, in check order: `NULL_KEY:supplier_id; BAD_ENUM (status IN (...))`.
 
-    All of them, not only the first: stage 8 looks for a column that is empty in every row of
-    a file, whatever else is wrong with those rows.
+    All of them, not only the first: reconcile's MISSING_COLUMN check looks for a column that
+    is empty in every row of a file, whatever else is wrong with those rows.
     """
     # concat_ws leaves out the NULLs, which are the checks that passed.
     entries = ", ".join(

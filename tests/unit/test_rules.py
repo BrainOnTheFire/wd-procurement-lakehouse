@@ -33,7 +33,7 @@ STATE = {
     "format": "csv",
     "schema": "state STRING",
     "keys": ["state"],
-    "load_type": "snapshot",
+    "load_type": "scd1",
     "sequence_by": "_file_modification_time",
 }
 
@@ -342,7 +342,9 @@ def test_no_expectation_or_quarantine_expression_contains_a_lambda(po_checks):
             assert check.passes in (f"line_ok_{check.name}", "fk_ok_lines_spend_category_id")
 
 
-def test_a_line_flag_is_never_null(po_checks):
+def test_a_line_flag_is_wrapped_in_coalesce_true(po_checks):
+    """The text only. That a flag is never NULL, for an empty array and a NULL line, is run on
+    Spark in test_rules_spark.py::test_header_defects_order_date_and_empty_lines."""
     for check in po_checks:
         if check.flag:
             assert check.flag.startswith("coalesce(")

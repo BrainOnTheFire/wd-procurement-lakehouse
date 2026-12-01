@@ -3,22 +3,17 @@
 Skipped when Java is not available; CI installs it.
 """
 
-import os
-import shutil
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from procurement.build_info import UNBUILT, BuildInfo
+from procurement.ops.merge import sql_literal
+from procurement.ops.smoke_checks import SmokeTables, check_package
 from procurement.pipeline.package_record import record_query
 
-pytestmark = [
-    pytest.mark.spark,
-    pytest.mark.skipif(
-        not (os.environ.get("JAVA_HOME") or shutil.which("java")), reason="Java is not available"
-    ),
-]
+pytestmark = pytest.mark.spark  # skipped without Java (tests/unit/conftest.py)
 
 CHECK_FILE = Path(__file__).parents[1] / "integration" / "stage7a_package_checks.sql"
 TABLE = "procurement.dev_ops.pipeline_package"
@@ -96,16 +91,37 @@ def test_not_ok_with_more_than_one_row(spark):
     assert (row["result"], row["recorded_rows"]) == ("NOT OK", 2)
 
 
-def test_not_ok_when_the_recorded_hash_is_null(spark):
-    recorded = record(spark).selectExpr(
-        "CAST(NULL AS STRING) AS content_hash", "* EXCEPT (content_hash)"
-    )
-
-    assert check(spark, recorded, HASH)["result"] == "NOT OK"
-
-
 @pytest.mark.parametrize("value", ["unbuilt", "", "A" * 64, "a" * 63])
 def test_not_ok_for_a_value_that_is_not_a_hash_even_if_it_is_expected(spark, value):
     recorded = record(spark, BuildInfo(value, "unknown", None, "unknown"))
 
     assert check(spark, recorded, value)["result"] == "NOT OK"
+
+
+# The rule exists twice: in the SQL file, run by hand, and in the smoke job. Both get the same rows.
+@pytest.mark.parametrize(
+    ("hashes", "expected", "ok"),
+    [
+        pytest.param((HASH,), HASH, True, id="the expected hash"),
+        pytest.param((HASH,), OTHER_HASH, False, id="another hash"),
+        pytest.param((), HASH, False, id="no row"),
+        pytest.param((HASH, HASH), HASH, False, id="two rows"),
+        pytest.param((None,), HASH, False, id="a NULL hash"),
+        pytest.param(("unbuilt",), "unbuilt", False, id="unbuilt, also expected"),
+        pytest.param(("A" * 64,), "A" * 64, False, id="upper case, also expected"),
+        pytest.param(("a" * 63,), "a" * 63, False, id="too short, also expected"),
+    ],
+)
+def test_the_sql_check_and_the_smoke_check_agree(spark, hashes, expected, ok):
+    recorded = record(spark).limit(0)
+    for value in hashes:
+        recorded = recorded.union(
+            record(spark).selectExpr(
+                f"CAST({sql_literal(value)} AS STRING) AS content_hash", "* EXCEPT (content_hash)"
+            )
+        )
+    sql_ok = check(spark, recorded, expected)["result"] == "OK"  # also registers VIEW
+    tables = SmokeTables(VIEW, {}, "unused", "unused", "unused")
+    smoke_ok, detail = check_package(spark.sql, tables, expected)
+
+    assert (sql_ok, smoke_ok) == (ok, ok), detail

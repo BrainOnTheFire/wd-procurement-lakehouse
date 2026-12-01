@@ -1,6 +1,6 @@
 """Silver layer: validate, split into clean and quarantine, load the silver table.
 
-For each source in SILVER_SOURCES:
+For each source in conf/sources.yml:
 
     bronze_<source> -> validation_<source> (view) -> silver_<source>_clean -> <source>
                                                   -> quarantine_<source>
@@ -43,21 +43,6 @@ from procurement.rules import (
     quarantine_filter,
     reason_code_expression,
     reason_detail_expression,
-)
-
-# Sources that have a silver table so far. A source can be added once every table it
-# references is here.
-SILVER_SOURCES = (
-    "currency",
-    "payment_terms",
-    "exchange_rate",
-    "location",
-    "spend_category",
-    "supplier",
-    "cost_center",
-    "purchase_order",
-    "supplier_invoice",
-    "invoice_payment",
 )
 
 spark = SparkSession.builder.getOrCreate()
@@ -195,13 +180,13 @@ def define_scd2_table(source: SourceConfig, silver_schema: str) -> None:
 sources = load_sources(spark.conf.get("procurement.sources_path"))
 silver = spark.conf.get("procurement.silver_schema")
 
-for name in SILVER_SOURCES:
-    source_config = sources[name]
+# Lakeflow orders the tables by what they read, not by the order they are defined in.
+for source_config in sources.values():
     define_validation_view(source_config, sources, silver)
     define_quality_split(source_config, silver)
     if source_config.load_type == "scd2":
         define_scd2_table(source_config, silver)
-    else:  # `snapshot` is loaded like `scd1`: the latest file wins
+    else:
         define_scd1_table(source_config, silver)
     if source_config.lines:
         define_lines_table(source_config, silver)

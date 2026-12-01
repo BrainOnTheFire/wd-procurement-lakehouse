@@ -1,8 +1,21 @@
 """The local Spark session shared by the tests marked "spark"."""
 
+import os
+import shutil
+
 import pytest
 
 from procurement.pipeline.marts import SESSION_TIME_ZONE
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip the tests marked "spark" when Java is missing: local Spark cannot start. CI has Java."""
+    if os.environ.get("JAVA_HOME") or shutil.which("java"):
+        return
+    skip = pytest.mark.skip(reason="Java is not available")
+    for item in items:
+        if "spark" in item.keywords:
+            item.add_marker(skip)
 
 
 @pytest.fixture(scope="session")

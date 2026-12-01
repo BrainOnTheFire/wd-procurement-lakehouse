@@ -9,6 +9,7 @@ import argparse
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 
 from procurement.config import SourceConfig, load_sources
 from procurement.ops.reconcile_rules import MISMATCH
@@ -53,6 +54,7 @@ def smoke_tables(
 
 # A check returns whether it passed, and what it saw.
 Outcome = tuple[bool, str]
+Check = Callable[[Sql, SmokeTables], Outcome]
 
 
 def check_package(sql: Sql, tables: SmokeTables, expected_hash: str) -> Outcome:
@@ -74,7 +76,7 @@ def check_package(sql: Sql, tables: SmokeTables, expected_hash: str) -> Outcome:
     return recorded == expected_hash, f"{seen}, expected {expected_hash}"
 
 
-def check_bronze(sql: Sql, tables: SmokeTables, expected_hash: str) -> Outcome:
+def check_bronze(sql: Sql, tables: SmokeTables) -> Outcome:
     query = "\nUNION ALL\n".join(
         f"SELECT '{source}' AS source, count(*) AS row_count FROM {table}"
         for source, table in tables.bronze.items()
@@ -83,10 +85,10 @@ def check_bronze(sql: Sql, tables: SmokeTables, expected_hash: str) -> Outcome:
     empty = sorted(source for source in tables.bronze if not counts.get(source))
     if empty:
         return False, f"no rows in: {', '.join(empty)}"
-    return bool(counts), f"{len(counts)} tables, {sum(counts.values())} rows"
+    return True, f"{len(counts)} tables, {sum(counts.values())} rows"
 
 
-def check_fct_spend(sql: Sql, tables: SmokeTables, expected_hash: str) -> Outcome:
+def check_fct_spend(sql: Sql, tables: SmokeTables) -> Outcome:
     """One row per silver invoice. count(DISTINCT) skips NULL, so a NULL id fails too."""
     (row,) = sql(
         "SELECT count(*) AS row_count, count(DISTINCT invoice_id) AS ids,\n"
@@ -100,7 +102,7 @@ def check_fct_spend(sql: Sql, tables: SmokeTables, expected_hash: str) -> Outcom
     )
 
 
-def check_ingestion_log(sql: Sql, tables: SmokeTables, expected_hash: str) -> Outcome:
+def check_ingestion_log(sql: Sql, tables: SmokeTables) -> Outcome:
     """REJECTED rows are allowed: a bad file of a demo must not fail every later deploy."""
     (row,) = sql(
         "SELECT count(*) AS files,\n"
@@ -116,19 +118,21 @@ def check_ingestion_log(sql: Sql, tables: SmokeTables, expected_hash: str) -> Ou
     )
 
 
-CHECKS: tuple[tuple[str, Callable[[Sql, SmokeTables, str], Outcome]], ...] = (
-    ("package", check_package),
-    ("bronze", check_bronze),
-    ("fct_spend", check_fct_spend),
-    ("ingestion_log", check_ingestion_log),
-)
+def checks(expected_hash: str) -> tuple[tuple[str, Check], ...]:
+    """The checks, in the order they are reported. Only the package check needs the hash."""
+    return (
+        ("package", partial(check_package, expected_hash=expected_hash)),
+        ("bronze", check_bronze),
+        ("fct_spend", check_fct_spend),
+        ("ingestion_log", check_ingestion_log),
+    )
 
 
 def run_smoke(sql: Sql, tables: SmokeTables, expected_hash: str) -> None:
     failed = []
-    for name, check in CHECKS:
+    for name, check in checks(expected_hash):
         try:
-            ok, detail = check(sql, tables, expected_hash)
+            ok, detail = check(sql, tables)
         except Exception as error:  # for example a missing table
             ok, detail = False, f"{type(error).__name__}: {error}"
         # One line per check, also for a long Spark error.

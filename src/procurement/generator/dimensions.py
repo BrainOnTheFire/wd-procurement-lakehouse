@@ -3,7 +3,15 @@
 import random
 from datetime import date, timedelta
 
-from procurement.generator.common import draw, other_than, rng_for, time_on, weighted, word
+from procurement.generator.common import (
+    draw,
+    other_than,
+    random_date,
+    rng_for,
+    time_on,
+    weighted,
+    word,
+)
 from procurement.generator.config import Scale
 from procurement.generator.reference import CURRENCIES, PAYMENT_TERMS
 from procurement.generator.state import Batch, Change, World
@@ -20,7 +28,7 @@ SUPPLIER_SUFFIXES = ("Components", "Industrial", "Logistics", "Supplies", "Syste
 
 
 def _initial_time(rng: random.Random):
-    return time_on(rng, DIMENSION_FIRST + timedelta(days=rng.randint(0, 365)))
+    return time_on(rng, random_date(rng, DIMENSION_FIRST, DIMENSION_LAST))
 
 
 def new_location(rng: random.Random, location_id: str) -> dict:

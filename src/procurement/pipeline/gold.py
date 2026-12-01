@@ -25,7 +25,7 @@ gold = spark.conf.get("procurement.gold_schema")
 # Fails the update if the session time zone is not the one set in resources/pipeline.yml.
 # A view is only evaluated, with its expectations, when a table reads it: fct_spend does.
 @dp.temporary_view(name=marts.TIME_ZONE_GUARD_VIEW)
-@dp.expect_or_fail(*next(iter(marts.TIME_ZONE_EXPECTATION.items())))
+@dp.expect_or_fail(marts.TIME_ZONE_EXPECTATION, marts.TIME_ZONE_CONDITION)
 def session_time_zone_guard():
     return spark.sql(marts.TIME_ZONE_GUARD_QUERY)
 

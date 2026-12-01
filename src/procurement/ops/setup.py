@@ -29,7 +29,8 @@ OPS_TABLES = {
         ("rows_quarantined", "BIGINT"),
         ("rows_deduped", "BIGINT"),
         ("status", "STRING"),
-        # Added in stage 8. Last, where ALTER TABLE ADD COLUMNS puts it in an older table.
+        # For reconcile's REJECTED files. Last, because ALTER TABLE ADD COLUMNS adds it at the
+        # end of an existing table.
         ("reject_reason", "STRING"),
     ),
     "expectation_metrics": (

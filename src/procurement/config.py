@@ -3,13 +3,14 @@
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 
 import yaml
 
 FORMATS = ("csv", "json", "xml", "parquet")
 TEXT_FORMATS = ("csv", "json", "xml")  # read as strings (docs/architecture.md section 5)
-LOAD_TYPES = ("scd2", "scd1", "snapshot")
+LOAD_TYPES = ("scd2", "scd1")
 # Metadata column added by bronze, for sources without `updated_at`.
 FILE_TIME_COLUMN = "_file_modification_time"
 
@@ -202,15 +203,17 @@ class SourceConfig:
     optional_columns: tuple[str, ...]  # may be empty; every other column is required
     lines: LinesConfig | None = None
 
-    @property
+    # Parsed once per object. cached_property writes to the instance __dict__, so it works on a
+    # frozen dataclass without slots; the dataclass compares fields only, not these values.
+    @cached_property
     def fields(self) -> tuple[Field, ...]:
         return parse_schema(self.schema)
 
-    @property
+    @cached_property
     def columns(self) -> tuple["SilverColumn", ...]:
         return map_columns(self.fields, self.rename)
 
-    @property
+    @cached_property
     def silver_columns(self) -> tuple[str, ...]:
         return tuple(column.name for column in self.columns)
 

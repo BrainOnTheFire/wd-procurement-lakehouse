@@ -67,7 +67,7 @@ def count_row(bronze=8, clean=8, quarantined=0) -> dict:
 
 
 def context(state="success") -> RunContext:
-    return RunContext("procurement", "dev_", PIPELINE_ID, 100, 1_000_000, state)
+    return RunContext("procurement", "dev_", PIPELINE_ID, 100, 1_000_000, state, LANDING)
 
 
 def execute(sql: FakeSql, state="success", listed=None) -> None:
@@ -266,6 +266,7 @@ def test_the_command_lines_accept_what_a_job_passes():
             "--job-run-id=454492775927400",
             "--job-start-ms=1795865015297",
             "--pipeline-state=success",
+            "--landing-path=/Volumes/procurement/ops/landing",
         ]
     )
     failed = notify.parse_args(
@@ -279,4 +280,5 @@ def test_the_command_lines_accept_what_a_job_passes():
     )
 
     assert (args.schema_prefix, args.job_run_id) == ("", 454492775927400)
+    assert args.landing_path == "/Volumes/procurement/ops/landing"
     assert failed.reconcile_state == "failed"

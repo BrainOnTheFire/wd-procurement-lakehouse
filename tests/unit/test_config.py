@@ -43,10 +43,10 @@ def test_the_project_file_is_valid():
 
 def test_load_types_follow_the_architecture():
     sources = load_sources(SOURCES_PATH)
-    by_type = {t: {n for n, s in sources.items() if s.load_type == t} for t in ("scd2", "snapshot")}
+    by_type = {t: {n for n, s in sources.items() if s.load_type == t} for t in ("scd2", "scd1")}
 
     assert by_type["scd2"] == {"location", "spend_category", "supplier", "cost_center"}
-    assert by_type["snapshot"] == {"currency", "payment_terms"}
+    assert by_type["scd1"] == set(sources) - by_type["scd2"]
     assert {n for n, s in sources.items() if s.sequence_by == "_file_modification_time"} == {
         "currency",
         "payment_terms",
@@ -74,6 +74,8 @@ def test_required_fields(field):
         ({"primary_key": ["item_id"]}, "unknown fields"),
         ({"format": "avro"}, "format must be one of"),
         ({"load_type": "merge"}, "load_type must be one of"),
+        # Removed: it was loaded exactly like scd1.
+        ({"load_type": "snapshot"}, "load_type must be one of"),
         ({"keys": []}, "keys must not be empty"),
         ({"keys": "item_id"}, "keys must be a list"),
         ({"keys": ["id"]}, "keys refers to unknown columns"),
@@ -106,7 +108,9 @@ def test_invalid_blocks(changes, message):
 
 
 def test_parquet_may_have_typed_columns():
-    parse_item(format="parquet", schema=VALID["schema"] + ", price DECIMAL(18,2)")
+    source = parse_item(format="parquet", schema=VALID["schema"] + ", price DECIMAL(18,2)")
+
+    assert source.fields[-1].type.name == "DECIMAL(18,2)"
 
 
 def test_types_and_optional_columns():
@@ -207,7 +211,7 @@ SHOP = {
     "format": "csv",
     "schema": "shop_id STRING",
     "keys": ["shop_id"],
-    "load_type": "snapshot",
+    "load_type": "scd1",
     "sequence_by": "_file_modification_time",
 }
 

@@ -14,7 +14,8 @@ def ops_table(catalog: str, schema_prefix: str, table: str) -> str:
     return quoted(catalog, f"{schema_prefix}ops", table)
 
 
-def _literal(value: int | str | None) -> str:
+def sql_literal(value: int | str | None) -> str:
+    """A Spark SQL literal: NULL, a number, or a quoted string."""
     if value is None:
         return "NULL"
     return str(value) if isinstance(value, int) else sql_string(value)
@@ -31,7 +32,7 @@ def rows_query(table: str, rows: Sequence[Mapping]) -> str:
         if sorted(row) != sorted(names):
             raise ValueError(f"a row of {table} needs the columns {names}, got {sorted(row)}")
     values = ",\n  ".join(
-        "(" + ", ".join(_literal(row[name]) for name in names) + ")" for row in rows
+        "(" + ", ".join(sql_literal(row[name]) for name in names) + ")" for row in rows
     )
     # The casts give a column that is NULL in every row its type.
     selected = ", ".join(

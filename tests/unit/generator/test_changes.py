@@ -61,6 +61,7 @@ def test_out_of_order_record_is_older_than_current(manifests, day, source, effec
 
 def test_expected_changes_point_at_the_right_records(landing, manifests):
     for day in DAYS[1:]:
+        assert manifests[day]["expected_changes"], day
         for change in manifests[day]["expected_changes"]:
             records = read_records(landing / change["file"], change["source"])
             record = records[change["record_number"] - 1]

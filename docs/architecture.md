@@ -160,7 +160,7 @@ supplier:
   schema: "supplier_id STRING, supplier_name STRING, ..."   # explicit, no inference
   rename: {}                         # optional: bronze path → silver column (see below)
   keys: [supplier_id]
-  load_type: scd2                    # scd2 | scd1 | snapshot
+  load_type: scd2                    # scd2 | scd1
   sequence_by: updated_at
   track_history_columns: [supplier_name, status, payment_terms_code, ...]
   types: {updated_at: TIMESTAMP}     # optional: silver casts these text columns with try_cast
@@ -329,8 +329,7 @@ current version ([query 2](../tests/integration/stage5_scd2_checks.sql)).
 |---|---|---|
 | `scd2` | location, spend_category, supplier, cost_center | `AUTO CDC … STORED AS SCD TYPE 2`, `SEQUENCE BY updated_at`, `TRACK HISTORY ON` the configured columns → `__START_AT` / `__END_AT` |
 | `scd1` | purchase_order, purchase_order_line, supplier_invoice | `AUTO CDC … STORED AS SCD TYPE 1`, `SEQUENCE BY updated_at` — out-of-order updates are handled by the engine |
-| `scd1` | exchange_rate, invoice_payment | `AUTO CDC … STORED AS SCD TYPE 1` on the business key, `SEQUENCE BY _file_modification_time` (these sources have no `updated_at`; a later file wins) |
-| `snapshot` | currency, payment_terms | small lookups; latest file wins (AUTO CDC SCD-1 on key, `SEQUENCE BY _file_modification_time`) |
+| `scd1` | currency, payment_terms, exchange_rate, invoice_payment | `AUTO CDC … STORED AS SCD TYPE 1` on the business key, `SEQUENCE BY _file_modification_time` (these sources have no `updated_at`; the latest file wins per key, and a key that a later file no longer has stays) |
 
 **Duplicates:** every silver table is loaded by `AUTO CDC`, so it is the only deduplication
 mechanism. An exact duplicate row is not a quality failure: it passes the rules, and `AUTO CDC`

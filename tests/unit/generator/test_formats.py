@@ -82,6 +82,7 @@ def test_parquet_schema(landing):
 
 def test_file_names_follow_the_landing_convention(manifests):
     for manifest in manifests.values():
+        assert manifest["files"], manifest["run"]
         for file in manifest["files"]:
             source = file["source"]
             pattern = rf"{source}/{source}_\d{{8}}_\d{{6}}\.{SOURCES[source].extension}"
@@ -90,6 +91,7 @@ def test_file_names_follow_the_landing_convention(manifests):
 
 def test_manifest_record_counts_match_files(landing, manifests):
     for manifest in manifests.values():
+        assert manifest["files"], manifest["run"]
         for file in manifest["files"]:
             records = read_records(landing / file["file"], file["source"])
             assert len(records) == file["records"]
