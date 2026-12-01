@@ -1,8 +1,8 @@
 # Architecture
 
 > Pet project: incremental lakehouse for a synthetic **procurement** domain on **Databricks Free Edition**.
-> Loosely modelled on patterns from a real-world Workday → Azure Data Factory integration
-> (metadata-driven ingestion, raw landing, SCD-2, per-run logging) — re-designed for Databricks.
+> Inspired by a typical HR/ERP → cloud data integration
+> (metadata-driven ingestion, raw landing, SCD-2, per-run logging), designed for Databricks.
 > All data is synthetic. No real schemas, names or connection details are used.
 
 ## 1. Design in one picture — two levels
@@ -172,7 +172,7 @@ supplier:
     spend_category_id:  spend_category
 ```
 
-(Same idea as the registry table that drove routing in the original integration.)
+(A common pattern: a registry table drives routing.)
 
 `schema` describes what bronze reads, so it uses the names found in the files. All other column
 names (`keys`, `sequence_by`, `track_history_columns`, `foreign_keys`, `rules`) are **silver**
@@ -715,8 +715,8 @@ others on every run.
   run yet. Because reconciled files keep a final status, the rebuilt tables are checked only if
   their log rows are reopened first.
 - Job `max_concurrent_runs: 1` with queueing on — a run that cannot start yet waits instead of
-  overlapping or being skipped (the original integration had no working concurrency guard). What
-  a file arrival during a run does is not documented and was not tested.
+  overlapping or being skipped. What a file arrival during a run does is not documented and was
+  not tested.
 
 ## 8. Free Edition constraints
 
@@ -734,16 +734,3 @@ others on every run.
 To show the mechanics hidden by AUTO CDC: a pure-PySpark module `scd2_manual.py` (hash of tracked
 columns → close current row → insert new version via `MERGE`), unit-tested locally and applied to one
 dimension in a separate schema. The README then compares both implementations side by side.
-
-## 10. Mapping to the original integration (for interviews)
-
-| Original (ADF + SQL Server) | Here (Databricks) |
-|---|---|
-| Registry table decides routing (`EtlRunType`) | `conf/sources.yml`, tables generated from config |
-| Raw JSON in ADLS, watermark-stamped paths | UC Volume, timestamped file names |
-| Per-pipeline watermark tables | pipeline-managed Auto Loader / streaming state |
-| Landing table → typed delta → SCD-2 by `LineHash` | bronze → silver_clean (expectations) → AUTO CDC SCD-2 |
-| Failed extract recorded as `'F'`, run continues | rows quarantined with reason, run continues |
-| Hand-written orchestration across 16 pipelines | 1 job (3 tasks) + 1 declarative pipeline |
-| Operation / error log tables | `ops.run_log`, `ops.ingestion_log`, event-log expectation metrics |
-| Weaknesses: no provenance on landing tables, no concurrency guard, manual recovery | `_source_file` everywhere, `max_concurrent_runs: 1`, full refresh / re-trigger |
