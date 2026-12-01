@@ -7,8 +7,8 @@ All values are generated; IDs use readable prefixes (`SUP-00042`, `PO-0001234`).
 
 | # | Silver table | Source format | Load type | Rows (`full` scale, day 0) | Delta per day |
 |---|---|---|---|---:|---:|
-| 1 | `currency` | CSV | overwrite | 12 | — |
-| 2 | `payment_terms` | CSV | overwrite | 6 | — |
+| 1 | `currency` | CSV | SCD-1 upsert | 12 | — |
+| 2 | `payment_terms` | CSV | SCD-1 upsert | 6 | — |
 | 3 | `exchange_rate` | CSV | merge | 12 × 365 | 12 |
 | 4 | `location` | JSON (array) | **SCD-2** | 50 | 0–3 changes |
 | 5 | `spend_category` | CSV | **SCD-2** | 40 | 0–2 changes |
@@ -55,7 +55,11 @@ Legend: **PK** = business key, **H** = tracked column (`TRACK HISTORY ON`, a cha
 
 ## 2. Reference data
 
-### 2.1 `currency` — CSV, overwrite
+`currency` and `payment_terms` are SCD-1 upserts, like `exchange_rate`: the latest file wins per
+key (`SEQUENCE BY _file_modification_time`). A code that a later file no longer has stays in the
+table.
+
+### 2.1 `currency` — CSV, SCD-1 upsert
 | Column | Type | Notes |
 |---|---|---|
 | `currency_code` | STRING | **PK**, 3 letters |
@@ -69,7 +73,7 @@ USD,US Dollar,2,true
 EUR,Euro,2,true
 ```
 
-### 2.2 `payment_terms` — CSV, overwrite
+### 2.2 `payment_terms` — CSV, SCD-1 upsert
 | Column | Type | Notes |
 |---|---|---|
 | `payment_terms_code` | STRING | **PK**: `DUE_ON_RECEIPT, NET15, NET30, NET45, NET60, EOM` |
@@ -96,7 +100,7 @@ EUR,Euro,2,true
 | `address.line1` → `address_line1` | STRING | **H** (flattened from nested object) |
 | `address.postal_code` → `postal_code` | STRING | **H** |
 | `is_active` | BOOLEAN | **H** (closing an office = new version) |
-| `updated_at` | TIMESTAMP | → `valid_from` |
+| `updated_at` | TIMESTAMP | → `__START_AT` |
 
 ```json
 [{"location_id":"LOC-0007","location_name":"Lisbon Hub","country_code":"PT","city":"Lisbon",
@@ -112,7 +116,7 @@ EUR,Euro,2,true
 | `parent_category_id` | STRING | **H**, nullable, FK → spend_category (self) |
 | `level` | INT | 1–3 |
 | `is_active` | BOOLEAN | **H** |
-| `updated_at` | TIMESTAMP | → `valid_from` |
+| `updated_at` | TIMESTAMP | → `__START_AT` |
 
 ---
 
@@ -131,8 +135,8 @@ EUR,Euro,2,true
 | `payment_terms_code` | STRING | **H**, FK → payment_terms |
 | `default_currency_code` | STRING | **H**, FK → currency |
 | `status` | STRING | **H**, `ACTIVE / ON_HOLD / INACTIVE` |
-| `contact_email` | STRING | synthetic, not tracked in hash (noise) |
-| `updated_at` | TIMESTAMP | → `valid_from` |
+| `contact_email` | STRING | synthetic, not in `track_history_columns` (no new version) |
+| `updated_at` | TIMESTAMP | → `__START_AT` |
 
 ```csv
 supplier_id,supplier_name,tax_id,country_code,city,address_line1,spend_category_id,payment_terms_code,default_currency_code,status,contact_email,updated_at
@@ -146,10 +150,10 @@ SUP-00042,Borcen Components,AB-1234567,DE,Hamburg,Musterstrasse 5,CAT-021,NET30,
 | `cost_center_name` | STRING | **H** |
 | `parent_cost_center_id` | STRING | **H**, nullable, FK → cost_center (self) |
 | `owner.name` → `owner_name` | STRING | **H** |
-| `owner.email` → `owner_email` | STRING | not in hash |
+| `owner.email` → `owner_email` | STRING | not in `track_history_columns` (no new version) |
 | `location_id` | STRING | **H**, FK → location |
 | `is_active` | BOOLEAN | **H** |
-| `updated_at` | TIMESTAMP | → `valid_from` |
+| `updated_at` | TIMESTAMP | → `__START_AT` |
 
 ---
 

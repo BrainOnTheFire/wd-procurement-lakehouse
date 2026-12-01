@@ -9,7 +9,7 @@ import yaml
 
 FORMATS = ("csv", "json", "xml", "parquet")
 TEXT_FORMATS = ("csv", "json", "xml")  # read as strings (docs/architecture.md section 5)
-LOAD_TYPES = ("scd2", "scd1", "snapshot")
+LOAD_TYPES = ("scd2", "scd1")
 # Metadata column added by bronze, for sources without `updated_at`.
 FILE_TIME_COLUMN = "_file_modification_time"
 

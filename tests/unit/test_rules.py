@@ -33,7 +33,7 @@ STATE = {
     "format": "csv",
     "schema": "state STRING",
     "keys": ["state"],
-    "load_type": "snapshot",
+    "load_type": "scd1",
     "sequence_by": "_file_modification_time",
 }
 

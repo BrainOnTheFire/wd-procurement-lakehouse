@@ -28,7 +28,7 @@ SILVER = "test.silver"
 SCD1 = ("currency", "payment_terms", "exchange_rate")
 SCD2 = ("location", "spend_category", "supplier", "cost_center")
 FACTS = ("purchase_order", "supplier_invoice", "invoice_payment")
-ENABLED = SCD1 + SCD2 + FACTS
+ENABLED = tuple(CONFIG)  # every source of the config gets silver tables
 SELF_REFERENCES = {
     "spend_category": ("parent_category_id", "category_id"),
     "cost_center": ("parent_cost_center_id", "cost_center_id"),
@@ -127,7 +127,7 @@ def pipeline():
         yield fake
 
 
-def test_only_the_sources_of_this_stage_get_silver_tables(pipeline):
+def test_every_source_gets_silver_tables(pipeline):
     views = [f"validation_{name}" for name in ENABLED]
     views.insert(views.index("validation_purchase_order") + 1, "exploded_purchase_order_line")
     assert list(pipeline.views) == views
@@ -183,11 +183,13 @@ def test_line_references_are_cross_joined_before_the_line_flags(pipeline, refere
 
 
 @pytest.mark.parametrize("name", ENABLED)
-def test_referenced_sources_have_silver_tables(name):
+def test_referenced_sources_come_first_in_the_config(name):
+    """Lakeflow does not need this order; it keeps sources.yml readable as a dependency list."""
     lines = CONFIG[name].lines
     line_targets = set(lines.foreign_keys.values()) if lines else set()
+    earlier = set(ENABLED[: ENABLED.index(name)])
 
-    assert set(CONFIG[name].foreign_keys.values()) | line_targets <= set(ENABLED)
+    assert set(CONFIG[name].foreign_keys.values()) | line_targets <= earlier | {name}
 
 
 @pytest.mark.parametrize("name", ENABLED)

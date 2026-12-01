@@ -16,7 +16,7 @@ currency:
   schema: "currency_code STRING, currency_name STRING, minor_units STRING, is_active STRING"
   types: {minor_units: INT, is_active: BOOLEAN}
   keys: [currency_code]
-  load_type: snapshot
+  load_type: scd1
   sequence_by: _file_modification_time
   rules:
     OUT_OF_RANGE: "minor_units BETWEEN 0 AND 3"
@@ -30,7 +30,7 @@ payment_terms:
   types: {due_days: INT, discount_pct: "DECIMAL(5,2)", discount_days: INT}
   optional_columns: [discount_pct, discount_days]
   keys: [payment_terms_code]
-  load_type: snapshot
+  load_type: scd1
   sequence_by: _file_modification_time
   rules:
     OUT_OF_RANGE: "due_days >= 0"
