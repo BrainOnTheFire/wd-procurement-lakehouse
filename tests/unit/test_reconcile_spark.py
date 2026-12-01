@@ -5,9 +5,6 @@ pipeline would write. `_rescued_data` is filled by hand: only Databricks fills i
 SCHEMA_DRIFT is checked here and in the unit tests, not on dev.
 """
 
-import os
-import shutil
-
 import pytest
 from test_rules_spark import CONFIG, TIME, literal, purchase_order, split
 
@@ -28,12 +25,7 @@ from procurement.ops.reconcile_rules import (
     file_counts,
 )
 
-pytestmark = [
-    pytest.mark.spark,
-    pytest.mark.skipif(
-        not (os.environ.get("JAVA_HOME") or shutil.which("java")), reason="Java is not available"
-    ),
-]
+pytestmark = pytest.mark.spark  # skipped without Java (tests/unit/conftest.py)
 
 LANDING = "/Volumes/procurement/dev_ops/landing"
 TABLES = SourceTables("recon_bronze", "recon_clean", "recon_quarantine")

@@ -5,8 +5,6 @@ foreign key join of pipeline/silver.py is written in SQL too: streaming tables a
 expectations exist only in the pipeline.
 """
 
-import os
-import shutil
 from pathlib import Path
 
 import pytest
@@ -32,12 +30,7 @@ from procurement.rules import (
     reason_detail_expression,
 )
 
-pytestmark = [
-    pytest.mark.spark,
-    pytest.mark.skipif(
-        not (os.environ.get("JAVA_HOME") or shutil.which("java")), reason="Java is not available"
-    ),
-]
+pytestmark = pytest.mark.spark  # skipped without Java (tests/unit/conftest.py)
 
 CONFIG = load_sources(Path(__file__).parents[2] / "conf" / "sources.yml")
 
@@ -581,7 +574,7 @@ def test_an_invoice_of_a_rejected_purchase_order_is_rejected_too(spark):
 
 
 def test_a_column_missing_from_the_file_fails_every_row(spark):
-    """What stage 8 relies on to reject a file: bronze reads the absent column as NULL."""
+    """What reconcile's MISSING_COLUMN check relies on: bronze reads the absent column as NULL."""
     rows = {
         "first": (None, "Net 15", "15", None, None),
         "second": (None, "Net 30", "x", None, None),  # a second defect does not hide it

@@ -160,10 +160,11 @@ def test_reconcile_gets_what_its_command_line_needs(job, target, prefix):
     assert (args.pipeline_id, args.pipeline_state) == (PIPELINE_ID, "success")
     assert (args.job_run_id, args.job_start_ms) == (454492775927400, 1795865015297)
     assert (ROOT / args.sources_path.removeprefix("/Workspace/files/")).is_file()
-    landing = reconcile.RunContext(
-        args.catalog, args.schema_prefix, args.pipeline_id, 1, 1, "success"
-    ).landing_path
-    assert f"{landing}/" == resolve(job["trigger"]["file_arrival"]["url"], target)
+    # The folder that the pipeline reads and the trigger watches.
+    pipelines = load_yaml("resources/pipeline.yml")["resources"]["pipelines"]
+    landing = pipelines["procurement_pipeline"]["configuration"]["procurement.landing_path"]
+    assert args.landing_path == resolve(landing, target)
+    assert f"{args.landing_path}/" == resolve(job["trigger"]["file_arrival"]["url"], target)
 
 
 @pytest.mark.parametrize("target", ["dev", "prod"])

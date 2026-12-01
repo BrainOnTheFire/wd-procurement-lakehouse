@@ -4,21 +4,13 @@ Each table is a temporary view with the columns that the checks read. Skipped wh
 available; CI installs it.
 """
 
-import os
-import shutil
-
 import pytest
 
+from procurement.ops.merge import sql_literal
 from procurement.ops.setup import OPS_TABLES
 from procurement.ops.smoke_checks import SmokeError, SmokeTables, run_smoke
-from procurement.rules import sql_string
 
-pytestmark = [
-    pytest.mark.spark,
-    pytest.mark.skipif(
-        not (os.environ.get("JAVA_HOME") or shutil.which("java")), reason="Java is not available"
-    ),
-]
+pytestmark = pytest.mark.spark  # skipped without Java (tests/unit/conftest.py)
 
 HASH, OTHER_HASH = "a" * 64, "c" * 64
 TABLES = SmokeTables(
@@ -35,19 +27,13 @@ INVOICES = ("INV-1", "INV-2")
 LOG = (("LOADED", 3, 3, 0), ("PARTIAL", 5, 4, 1), ("REJECTED", 0, 0, 0))
 
 
-def literal(value: int | str | None) -> str:
-    if value is None:
-        return "NULL"
-    return str(value) if isinstance(value, int) else sql_string(value)
-
-
 def view(spark, name: str, columns, rows) -> None:
     """A view with the `columns` (name, type). SQL only: no Python worker has to start."""
     names = ", ".join(column for column, _ in columns)
     casts = ", ".join(f"CAST({column} AS {data_type}) AS {column}" for column, data_type in columns)
     # Without rows, one row of NULLs that the filter removes keeps the column types.
     values = ", ".join(
-        "(" + ", ".join(literal(value) for value in row) + ")"
+        "(" + ", ".join(sql_literal(value) for value in row) + ")"
         for row in rows or [(None,) * len(columns)]
     )
     keep = "" if rows else " WHERE false"

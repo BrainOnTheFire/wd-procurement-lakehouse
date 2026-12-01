@@ -5,22 +5,16 @@ schema is removed from the queries before they run: a schema of its own would ne
 on disk. The SCD-2 versions are written by hand: AUTO CDC exists only in the pipeline.
 """
 
-import os
 import re
-import shutil
 from datetime import date
 from decimal import Decimal
 
 import pytest
 
+from procurement.ops.merge import sql_literal
 from procurement.pipeline import marts
 
-pytestmark = [
-    pytest.mark.spark,
-    pytest.mark.skipif(
-        not (os.environ.get("JAVA_HOME") or shutil.which("java")), reason="Java is not available"
-    ),
-]
+pytestmark = pytest.mark.spark  # skipped without Java (tests/unit/conftest.py)
 
 SILVER, GOLD = "test_silver", "test_gold"
 
@@ -184,17 +178,13 @@ TERMS = [
 ]
 
 
-def _literal(value) -> str:
-    return "CAST(NULL AS STRING)" if value is None else f"'{value}'"
-
-
 def _table_query(columns: dict, rows: list[dict]) -> str:
     # An empty table is one row of NULLs that is filtered out.
     data = rows or [dict.fromkeys(columns)]
     for row in data:
         assert row.keys() == columns.keys()
     values = ", ".join(
-        "(" + ", ".join(_literal(row[name]) for name in columns) + ")" for row in data
+        "(" + ", ".join(sql_literal(row[name]) for name in columns) + ")" for row in data
     )
     casts = ", ".join(f"CAST(`{name}` AS {kind}) AS `{name}`" for name, kind in columns.items())
     names = ", ".join(f"`{name}`" for name in columns)
@@ -273,9 +263,8 @@ def test_the_guard_passes_only_if_the_time_zone_setting_is_applied(spark, time_z
     # Etc/UTC is the default of serverless: the same clock, but not what the pipeline sets.
     spark.conf.set("spark.sql.session.timeZone", time_zone)
     try:
-        ((predicate,),) = [tuple(marts.TIME_ZONE_EXPECTATION.values())]
         rows = spark.sql(marts.TIME_ZONE_GUARD_QUERY)
-        assert rows.where(predicate).count() == int(passes)
+        assert rows.where(marts.TIME_ZONE_CONDITION).count() == int(passes)
     finally:
         spark.conf.set("spark.sql.session.timeZone", marts.SESSION_TIME_ZONE)
 

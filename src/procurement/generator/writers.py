@@ -18,7 +18,7 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from procurement.generator.config import SOURCES, Source
+from procurement.generator.config import SOURCES
 
 XML_ROOT_TAG = "Invoices"
 XML_ROW_TAG = "Invoice"
@@ -75,7 +75,7 @@ def to_json_value(value: object) -> object:
     return value
 
 
-def _csv_bytes(source: Source, rows: list[dict], columns: tuple[str, ...]) -> bytes:
+def _csv_bytes(rows: list[dict], columns: tuple[str, ...]) -> bytes:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(columns)
@@ -87,16 +87,16 @@ def _json_line(row: dict) -> str:
     return json.dumps(to_json_value(row), separators=(",", ":"), ensure_ascii=False)
 
 
-def _json_bytes(source: Source, rows: list[dict], columns: tuple[str, ...]) -> bytes:
+def _json_bytes(rows: list[dict], columns: tuple[str, ...]) -> bytes:
     body = ",\n".join(_json_line(row) for row in rows)
     return f"[\n{body}\n]\n".encode()
 
 
-def _jsonl_bytes(source: Source, rows: list[dict], columns: tuple[str, ...]) -> bytes:
+def _jsonl_bytes(rows: list[dict], columns: tuple[str, ...]) -> bytes:
     return "".join(_json_line(row) + "\n" for row in rows).encode("utf-8")
 
 
-def _xml_bytes(source: Source, rows: list[dict], columns: tuple[str, ...]) -> bytes:
+def _xml_bytes(rows: list[dict], columns: tuple[str, ...]) -> bytes:
     root = ET.Element(XML_ROOT_TAG)
     for row in rows:
         element = ET.SubElement(root, XML_ROW_TAG)
@@ -108,7 +108,7 @@ def _xml_bytes(source: Source, rows: list[dict], columns: tuple[str, ...]) -> by
     return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
 
 
-def _parquet_bytes(source: Source, rows: list[dict], columns: tuple[str, ...]) -> bytes:
+def _parquet_bytes(rows: list[dict], columns: tuple[str, ...]) -> bytes:
     schema = pa.schema([PAYMENT_SCHEMA.field(c) for c in columns])
     table = pa.Table.from_pylist([{c: row[c] for c in columns} for row in rows], schema=schema)
     sink = pa.BufferOutputStream()
@@ -134,6 +134,6 @@ def write_source_file(
     a missing column). JSON formats write each row as it is.
     """
     source = SOURCES[source_name]
-    data = _SERIALIZERS[source.extension](source, rows, columns or source.columns)
+    data = _SERIALIZERS[source.extension](rows, columns or source.columns)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)

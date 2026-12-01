@@ -5,8 +5,6 @@ event log is a view that has the three columns the query reads.
 """
 
 import json
-import os
-import shutil
 
 import pytest
 
@@ -14,12 +12,7 @@ from procurement.ops.event_log import metrics_query
 from procurement.ops.merge import rows_query
 from procurement.ops.setup import OPS_TABLES
 
-pytestmark = [
-    pytest.mark.spark,
-    pytest.mark.skipif(
-        not (os.environ.get("JAVA_HOME") or shutil.which("java")), reason="Java is not available"
-    ),
-]
+pytestmark = pytest.mark.spark  # skipped without Java (tests/unit/conftest.py)
 
 
 def test_rows_come_back_with_the_types_of_the_table(spark):

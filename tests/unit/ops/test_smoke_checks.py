@@ -57,9 +57,9 @@ def test_a_query_that_fails_does_not_hide_the_other_checks(capsys):
     with pytest.raises(SmokeError) as failure:
         run_smoke(sql, smoke_tables("procurement", "", SOURCES), HASH)
 
-    assert len(sql.statements) == len(smoke_checks.CHECKS) == 4
+    assert len(sql.statements) == len(smoke_checks.checks(HASH)) == 4
     message = str(failure.value)
-    for name, _ in smoke_checks.CHECKS:
+    for name, _ in smoke_checks.checks(HASH):
         assert f"FAILED {name}: RuntimeError: TABLE_OR_VIEW_NOT_FOUND" in message
     assert capsys.readouterr().out.count("FAILED") == 4
 
@@ -96,6 +96,6 @@ def test_the_smoke_task_writes_nothing(capsys):
 
     run_smoke(sql, tables, HASH)
 
-    assert capsys.readouterr().out.count("OK ") == len(smoke_checks.CHECKS)
-    assert len(sql.statements) >= len(smoke_checks.CHECKS)
+    assert capsys.readouterr().out.count("OK ") == len(smoke_checks.checks(HASH))
+    assert len(sql.statements) >= len(smoke_checks.checks(HASH))
     assert all(s.lstrip().startswith(("SELECT", "WITH")) for s in sql.statements)

@@ -50,10 +50,7 @@ class RunContext:
     job_run_id: int
     job_start_ms: int
     pipeline_state: str
-
-    @property
-    def landing_path(self) -> str:
-        return f"/Volumes/{self.catalog}/{self.schema_prefix}ops/landing"
+    landing_path: str  # the folder the pipeline reads, from resources/jobs.yml
 
 
 def list_files(root: str) -> dict[str, int]:
@@ -216,6 +213,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--job-run-id", required=True, type=int)
     parser.add_argument("--job-start-ms", required=True, type=int)
     parser.add_argument("--pipeline-state", required=True, help="result state of ingest_pipeline")
+    parser.add_argument("--landing-path", required=True, help="the Volume the pipeline reads")
     return parser.parse_args(argv)
 
 
@@ -231,6 +229,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         job_run_id=args.job_run_id,
         job_start_ms=args.job_start_ms,
         pipeline_state=args.pipeline_state,
+        landing_path=args.landing_path,
     )
     sources = load_sources(args.sources_path)
     run_reconcile(SparkSession.builder.getOrCreate().sql, context, sources)

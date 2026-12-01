@@ -45,6 +45,8 @@ resources:
               - --job-run-id={{job.run_id}}
               - --job-start-ms={{job.start_time.timestamp_ms}}
               - --pipeline-state={{tasks.ingest_pipeline.result_state}}
+              # The folder that procurement.landing_path in resources/pipeline.yml names.
+              - --landing-path=/Volumes/${var.catalog}/${var.schema_prefix}ops/landing
 
         - task_key: notify_on_failure
           # run_if looks at these tasks, so both are listed.
