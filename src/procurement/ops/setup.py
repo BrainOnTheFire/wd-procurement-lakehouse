@@ -6,8 +6,10 @@ that already exists with different columns is neither changed nor reported.
 
 import argparse
 import re
-from collections.abc import Callable, Sequence
-from typing import Any
+from collections.abc import Sequence
+
+from procurement.ops.sql import Sql, quoted
+from procurement.ops.tags import apply_schema_tags
 
 SCHEMAS = ("bronze", "silver", "gold", "ops")
 VOLUMES = ("landing", "manifests")
@@ -47,13 +49,6 @@ OPS_TABLES = {
 # Names go into SQL text, so only plain lower-case identifiers are accepted.
 CATALOG_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
 PREFIX_PATTERN = re.compile(r"([a-z][a-z0-9_]*)?")
-
-# `spark.sql` or a stand-in: runs one statement and returns something with `collect()`.
-Sql = Callable[[str], Any]
-
-
-def quoted(*parts: str) -> str:
-    return ".".join(f"`{part}`" for part in parts)
 
 
 def check_names(catalog: str, schema_prefix: str) -> None:
@@ -108,6 +103,8 @@ def run_setup(sql: Sql, catalog: str, schema_prefix: str) -> None:
     for statement in statements:
         print(statement)
         sql(statement)
+    # Desired state: a second run finds the tags in place and runs nothing.
+    apply_schema_tags(sql, catalog, schema_prefix, SCHEMAS)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:

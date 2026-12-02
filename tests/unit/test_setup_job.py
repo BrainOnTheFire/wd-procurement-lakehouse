@@ -108,6 +108,8 @@ def test_entry_point_runs_the_setup_on_the_spark_session(jobs, bundle, monkeypat
 
     runpy.run_path(str(script), run_name="__main__")
 
-    assert statements[-len(setup_statements("procurement", "dev_")) :] == setup_statements(
-        "procurement", "dev_"
-    )
+    # The catalog (the fake has none), then the DDL, then the schema tags: read, and set.
+    expected = setup_statements("procurement", "dev_")
+    assert statements[:2] == ["SHOW CATALOGS", "CREATE CATALOG IF NOT EXISTS `procurement`"]
+    assert statements[2 : 2 + len(expected)] == expected
+    assert [s.split()[0] for s in statements[2 + len(expected) :]] == ["SELECT"] + ["ALTER"] * 4

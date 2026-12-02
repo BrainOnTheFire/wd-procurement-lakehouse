@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from procurement.ops import notify, reconcile
+from procurement.ops import apply_tags, notify, reconcile
 
 ROOT = Path(__file__).parents[2]
 PIPELINE_ID = "e634fd4e-5d91-471b-bc7c-d4b256ef5f77"
@@ -19,7 +19,7 @@ RUN_VALUES = {
     "{{tasks.ingest_pipeline.result_state}}": "success",
     "{{tasks.reconcile.result_state}}": "failed",
 }
-PYTHON_TASKS = {"reconcile": reconcile, "notify_on_failure": notify}
+PYTHON_TASKS = {"reconcile": reconcile, "apply_tags": apply_tags, "notify_on_failure": notify}
 
 
 def load_yaml(path: str) -> dict:
@@ -119,9 +119,23 @@ def test_the_task_graph_and_its_conditions(job):
         "ingest_pipeline": ([], None),
         # Also after a failed update: it reports what was loaded.
         "reconcile": (["ingest_pipeline"], "ALL_DONE"),
+        # Only after a successful update (the default condition).
+        "apply_tags": (["ingest_pipeline"], None),
         # On both: a failed update must reach it even if reconcile succeeded.
         "notify_on_failure": (["ingest_pipeline", "reconcile"], "AT_LEAST_ONE_FAILED"),
     }
+
+
+def test_apply_tags_is_a_leaf_so_that_its_failure_fails_the_run(job):
+    """A run counts as failed by its last tasks: nothing may wait for apply_tags."""
+    depended_on = {d["task_key"] for task in job["tasks"] for d in task.get("depends_on", [])}
+
+    assert "apply_tags" not in depended_on
+
+
+def test_at_most_five_tasks_run_at_once(job):
+    # Free Edition: at most 5 concurrent tasks. The widest level is 2: reconcile and apply_tags.
+    assert len(job["tasks"]) <= 5
 
 
 def test_the_failure_email_goes_to_the_deploying_user_and_no_address_is_in_the_repo(job):
@@ -165,6 +179,14 @@ def test_reconcile_gets_what_its_command_line_needs(job, target, prefix):
     landing = pipelines["procurement_pipeline"]["configuration"]["procurement.landing_path"]
     assert args.landing_path == resolve(landing, target)
     assert f"{args.landing_path}/" == resolve(job["trigger"]["file_arrival"]["url"], target)
+
+
+@pytest.mark.parametrize(("target", "prefix"), [("dev", "dev_"), ("prod", "")])
+def test_apply_tags_gets_what_its_command_line_needs(job, target, prefix):
+    args = apply_tags.parse_args(arguments(job, "apply_tags", target))
+
+    assert (args.catalog, args.schema_prefix) == ("procurement", prefix)
+    assert (ROOT / args.sources_path.removeprefix("/Workspace/files/")).is_file()
 
 
 @pytest.mark.parametrize("target", ["dev", "prod"])

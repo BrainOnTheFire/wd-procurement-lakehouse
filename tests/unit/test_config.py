@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from procurement.config import (
+    PII_KINDS,
     ConfigError,
     DataType,
     Field,
@@ -313,3 +314,76 @@ def test_schema_with_nested_and_parameterized_types():
 def test_invalid_schema(text):
     with pytest.raises(ConfigError):
         parse_schema(text)
+
+
+# pii_columns
+
+
+def test_pii_columns_are_optional_and_map_a_column_to_a_kind():
+    assert parse_item().pii_columns == {}
+    assert parse_item(pii_columns={"name": "person_name"}).pii_columns == {"name": "person_name"}
+
+
+def test_the_kinds_are_a_fixed_set():
+    # A governed tag `pii` can list exactly these values (docs/architecture.md, section 5).
+    assert PII_KINDS == ("email", "tax_id", "person_name")
+
+
+@pytest.mark.parametrize("kind", PII_KINDS)
+def test_every_kind_is_accepted(kind):
+    assert parse_item(pii_columns={"name": kind}).pii_columns == {"name": kind}
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ({"name": "phone"}, "kinds must be one of"),  # not a kind
+        ({"name": True}, "kinds must be one of"),
+        ({"name": None}, "kinds must be one of"),
+        ({"missing": "email"}, "unknown columns"),  # not a silver column
+        (["name"], "must be a mapping"),  # the list form is not supported
+        ("name", "must be a mapping"),
+        ({1: "email"}, "must be a mapping with text keys"),
+    ],
+)
+def test_invalid_pii_columns(value, message):
+    with pytest.raises(ConfigError, match=message):
+        parse_item(pii_columns=value)
+
+
+def test_a_pii_column_is_checked_against_the_names_after_rename():
+    block = {
+        "format": "json",
+        "schema": "id STRING, owner STRUCT<name: STRING, email: STRING>",
+        "keys": ["id"],
+        "load_type": "scd1",
+        "sequence_by": "_file_modification_time",
+        "rename": {"owner.name": "owner_name", "owner.email": "owner_email"},
+    }
+
+    ok = parse_sources({"s": block | {"pii_columns": {"owner_email": "email"}}})["s"]
+    assert ok.pii_columns == {"owner_email": "email"}
+    for bronze_path in ("owner.email", "owner"):
+        with pytest.raises(ConfigError, match="unknown columns"):
+            parse_sources({"s": block | {"pii_columns": {bronze_path: "email"}}})
+
+
+def test_one_column_name_cannot_have_two_kinds_in_two_sources():
+    block = dict(VALID, foreign_keys={}, track_history_columns=["name"])
+    raw = {
+        "item": block | {"pii_columns": {"name": "person_name"}},
+        "other": block | {"pii_columns": {"name": "email"}},
+    }
+
+    with pytest.raises(ConfigError, match="different kinds"):
+        parse_sources(raw)
+
+
+def test_the_project_marks_the_columns_that_hold_personal_data():
+    pii = {name: s.pii_columns for name, s in load_sources(SOURCES_PATH).items() if s.pii_columns}
+
+    assert pii == {
+        "supplier": {"contact_email": "email", "tax_id": "tax_id"},
+        "cost_center": {"owner_email": "email", "owner_name": "person_name"},
+        "purchase_order": {"buyer_name": "person_name"},
+    }

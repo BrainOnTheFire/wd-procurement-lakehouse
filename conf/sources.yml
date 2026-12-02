@@ -9,6 +9,9 @@
 # rules           BAD_ENUM / OUT_OF_RANGE / RULE_VIOLATION -> SQL predicate on the silver columns.
 #                 NULL_KEY, NULL_REQUIRED, BAD_TYPE and UNKNOWN_FK are generated.
 # lines           an ARRAY<STRUCT> column that silver explodes into a table of its own.
+# pii_columns     silver column -> kind of personal data: email, tax_id or person_name. The column
+#                 gets the Unity Catalog tag pii = <kind> in silver and wherever the name recurs
+#                 (ops/apply_tags.py). A tag is metadata only: it masks nothing.
 
 currency:
   format: csv
@@ -104,6 +107,7 @@ supplier:
     spend_category_id: spend_category
     payment_terms_code: payment_terms
     default_currency_code: currency
+  pii_columns: {contact_email: email, tax_id: tax_id}
 
 cost_center:
   format: json
@@ -125,6 +129,7 @@ cost_center:
   foreign_keys:
     parent_cost_center_id: cost_center
     location_id: location
+  pii_columns: {owner_email: email, owner_name: person_name}
 
 purchase_order:
   format: json # JSON Lines: one object per line, so no multiLine
@@ -160,6 +165,7 @@ purchase_order:
     foreign_keys:
       spend_category_id: spend_category
     total: {column: total_amount, of: line_amount, type: "DECIMAL(18,2)"}
+  pii_columns: {buyer_name: person_name}
 
 supplier_invoice:
   format: xml

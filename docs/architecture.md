@@ -148,6 +148,99 @@ development mode, so the `dev` target overrides it (`presets.pipelines_developme
 
 The [package record and check](#package-record-and-check) would show it if old code ran again.
 
+### Tags
+
+Plain Unity Catalog tags and resource tags, for discovery, governance marking and cost
+attribution. **They are metadata only: they mask nothing and restrict nothing.**
+
+| On | Key = value | Set by |
+|---|---|---|
+| each schema | `layer` = `bronze`, `silver`, `gold` or `ops` (the schema name without the prefix: `dev_silver` is `silver`), `domain` = `procurement` | the `setup` job |
+| each streaming table and materialized view of those schemas | `layer` = the same | the `apply_tags` task |
+| a column named in `pii_columns` of [sources.yml](../conf/sources.yml) | `pii` = `email`, `tax_id` or `person_name` | the `apply_tags` task |
+| every job and the pipeline (resource tags) | `project`, `env` (the target), `owner` (the deploying user, from `presets.tags` in [databricks.yml](../databricks.yml)) | the bundle |
+
+Which columns carry `pii`: [data_model.md, section 8](data_model.md#8-tags). The kinds are a fixed
+set in [config.py](../src/procurement/config.py) (`PII_KINDS`), and config validation rejects any
+other value and any column that silver does not have.
+
+**How tags get onto pipeline tables.** `CREATE MATERIALIZED VIEW`, `@dp.materialized_view` and the
+streaming table definitions have no tags clause or parameter (only `COMMENT`, `TBLPROPERTIES` and
+a few more), so tags are set afterwards with `ALTER ... SET TAGS`. Checked on `dev` (2026-12-02):
+- `ALTER` is accepted on a streaming table, an `AUTO CDC` table, a materialized view and on a
+  column of each.
+- The tags were still there after an update without changes, after a full refresh of `fct_spend`
+  only, and after an update that loaded a new delta (new `supplier` versions).
+- Not tried: a definition change that recreates a table. Every `apply_tags` run would set the
+  tags again.
+
+**Desired state, not add-only.** [tags.py](../src/procurement/ops/tags.py) builds the desired tags
+from the objects that exist and the configuration, reads the current tags **of our keys** (`layer`,
+`domain`, `pii`) from `information_schema.schema_tags`, `table_tags` and `column_tags`, and runs
+only the difference: `UNSET` for a tag that is no longer wanted, `SET` for a missing one or one
+with another value. Tags with other keys are never touched, and neither are tables that are not
+the pipeline's. A second run issues no statement. Pure functions decide
+([unit tests](../tests/unit/ops/test_tags.py), also against a fake catalog that applies the
+statements it is given). On `dev`, against the real catalog, with planted tags: a wrong `layer`
+was corrected, a stray `pii` on another column was unset, a wrong kind was corrected, tags with
+other keys stayed, and the next run issued nothing. `setup` set the 4 schema tags and the first `apply_tags` run 60 more (45 tables, 15 columns); a
+second `setup` run and a second ingest run, with a pipeline update, issued none. The SQL checks are in
+[stage9b_tags_checks.sql](../tests/integration/stage9b_tags_checks.sql).
+
+**What is tagged, and what is not.**
+- `layer` goes on streaming tables and materialized views only. The `__materialization_*` tables
+  in each schema are the pipeline's internal storage and are left alone. The three tables that
+  `setup` creates in `ops` (`run_log`, `ingestion_log`, `expectation_metrics`) have the schema tag
+  only.
+- `pii` goes on a configured column in the three silver tables that hold the same data: the final
+  table, `silver_<source>_clean` and `quarantine_<source>`. A gold column of the same name is
+  tagged too; none of the configured columns reaches gold today.
+- **Bronze is not tagged yet.** It is the raw layer, and `cost_center` has its owner in a nested
+  `owner` struct, whose fields cannot be tagged on their own. Bronze keeps the personal data
+  without a mark. Until the flat bronze columns are tagged (a follow-up in
+  [PLAN.md](../PLAN.md)), bronze relies on access grants: it is meant for engineers only. This
+  project sets no grants itself, so that is a rule of the workspace, not something the code
+  enforces.
+
+**Job wiring.** `apply_tags` is a task of `procurement_ingest` that depends on `ingest_pipeline`
+with the default condition, so it runs only after a successful update. It is a leaf of the task
+graph, so if it fails, the run is `FAILED` and the job's failure email goes out; the pipeline and
+`reconcile` results of that run stay valid, and `notify_on_failure` is not involved (it watches the
+update and `reconcile` only). Checked on `dev`: with a wrong sources path, only that task failed
+and the run state was `FAILED`; the email was not looked at. A failed statement does not stop the
+others: they run, and the failures are raised together at the end.
+How to repair it: [runbook](runbook.md#a-failed-apply_tags-task).
+
+**Resource tags.** `presets.tags` of each target puts `project`, `env` and `owner` on all four
+jobs and the pipeline. The values are the same on `dev` and `prod` except `env`. `owner` is
+`${workspace.current_user.short_name}`, resolved at deploy time, so no name is in the repository.
+Development mode adds a tag `dev` by itself. Seen on the deployed `dev` resources (2026-12-02):
+`dev`, `env`, `owner`, `project` on each. Per the CLI schema, these tags are forwarded to the
+compute as cluster tags, with at most 25 per job or pipeline.
+
+**Turning masking on later (not built).** The `pii` tags are **plain tags, so they would not drive
+an ABAC policy as they are.** Column mask policies match governed tags. Masking needs, in this order:
+1. Create `pii` as a **governed tag** (a tag policy, at account level) whose allowed values are
+   exactly `PII_KINDS`: `email`, `tax_id`, `person_name`. Then setting `pii` needs the `ASSIGN`
+   permission on it, so the identity that runs `apply_tags` must have it, and a value outside the
+   list is rejected. Whether the plain `pii` tags that exist then become governed was not tried.
+2. A masking function per kind, in Unity Catalog, for example
+   `CREATE FUNCTION mask_email(v STRING) RETURNS STRING RETURN regexp_replace(v, '^[^@]+', '***')`.
+3. A policy on the catalog or a schema:
+
+```sql
+CREATE POLICY mask_pii_email ON SCHEMA procurement.silver
+  COLUMN MASK procurement.silver.mask_email TO `analysts` EXCEPT `admins`
+  FOR TABLES MATCH COLUMNS has_tag_value('pii', 'email') AS c ON COLUMN c;
+```
+
+**Free Edition (checked 2026-12-02, in a scratch schema that was removed afterwards):** governed
+tags and ABAC column masking are available. A governed tag with a throwaway key (not `pii`) was
+created through the tag policy API; a value outside its list was rejected
+(`UC_TAG_POLICY_VALUE_NOT_ALLOWED`); and a policy with `has_tag_value` and a masking function
+turned `anna@example.com` into `***@example.com` for a query by the owner. The project does not
+use them.
+
 ## 4. Metadata-driven pipeline
 
 One config file `conf/sources.yml` describes every source. The pipeline source code **loops over the
@@ -770,6 +863,7 @@ others on every run.
 | Limited outbound internet | generator uses the stdlib + pyarrow only; no downloads at runtime; no task sends mail, the job's own failure notification does (delivered on `dev`, 2026-11-28) |
 | Fair-usage quota | demo-sized volumes (data_model.md), `small` scale for tests |
 | Single workspace | dev/prod via bundle targets + schema prefix |
+| Tags | plain tags and resource tags only. Governed tags and ABAC masking exist on Free Edition (checked 2026-12-02) but are not used ([Tags](#tags)) |
 | Removed datasets stay | a materialized view whose definition is removed from the pipeline is not dropped by the next update: it stays queryable (`dev`, 2026-12-02). Drop it by hand |
 
 ## 9. Optional bonus — SCD-2 "by hand"

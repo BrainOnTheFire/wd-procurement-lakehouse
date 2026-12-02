@@ -68,7 +68,9 @@ wd-procurement-lakehouse/
 │   │   ├── package.py            # records the imported package in ops.pipeline_package
 │   │   └── package_record.py     # the recorded row (unit-tested)
 │   ├── ops/
-│   │   ├── setup.py              # DDL: catalog, schemas, Volumes, ops tables
+│   │   ├── setup.py              # DDL: catalog, schemas, Volumes, ops tables; schema tags
+│   │   ├── tags.py               # Unity Catalog tags as a desired state (pure Python, unit-tested)
+│   │   ├── apply_tags.py         # apply_tags task: layer on tables, pii on columns
 │   │   ├── deployed_package.py   # expected hash, from the wheel of the deployed pipeline
 │   │   ├── reconcile.py          # reconcile task: counts, ingestion_log, run_log
 │   │   ├── reconcile_rules.py    # which files, which status (pure Python, unit-tested)
@@ -152,6 +154,7 @@ manifest to test against.
 | 8 Job & ops | ✅ done; on `dev` the file arrival trigger on the managed `landing` Volume started deltas 4–8 by itself; the full job reconciled 68 files, failed with `notify_on_failure` on a missing-column file (delta 6) and an empty file (delta 7), and succeeded again on delta 8; the [stage 8 checks](tests/integration/stage8_job_ops_checks.sql) and those of stages 4–7a are OK. Both failed runs sent their email. The trigger is now paused on `dev` by default; `SCHEMA_DRIFT` is tested locally only ([results](docs/architecture.md#checked-on-dev-2026-11-28)) |
 | 9 CD & polish | ✅ done; the merge to `main` deployed `prod` and passed the smoke run ([first CD run](docs/architecture.md#first-cd-run)), after one [bootstrap by hand](docs/architecture.md#first-prod-deploy); the trigger is paused on both targets and `prod` holds day 0. [README](README.md) with both diagrams and the [runbook](docs/runbook.md) are written; whether the README explains the project in < 2 min has not been tried on a reader. The [demo script](docs/demo.md) is a draft, to be refined with a reviewer, and not rehearsed. Full refresh, repair and a failed CD run have not been run |
 | 9a SQL mart + liquid clustering | ✅ done; `fct_spend` moved from Python to [fct_spend.sql](src/procurement/pipeline/fct_spend.sql) in the same pipeline, with `${...}` configuration parameters, warn-only constraints and `CLUSTER BY (invoice_date, supplier_id)`. On `dev` the update recomputed it without a full refresh: 436 rows for 436 silver invoices, `SUP-00019` keeps `NET15` on its 20 earlier invoices and `INV-0000411` has `NET30`, `clusteringColumns` as expected, the time zone guard ran, stage 7 checks, smoke (4×OK) and the package check are OK. `CLUSTER BY AUTO` is accepted on Free Edition but chose no keys; `DESCRIBE DETAIL` rejects a materialized view ([architecture.md §5](docs/architecture.md#gold--materialized-views)) |
+| 9b Tags | ✅ done; schemas get `layer` and `domain` from `setup`, the 45 streaming tables and materialized views get `layer` and 15 silver columns get `pii` (`email`, `tax_id` or `person_name`, from `pii_columns` in `sources.yml`) from the new `apply_tags` task after the update. It is a desired state: a second run issued nothing, and against the real catalog a wrong value, a stray tag and a changed kind were corrected while other keys stayed. Jobs and pipeline carry `project`, `env`, `owner` (`presets.tags`). Tags survived an update without changes, a full refresh of `fct_spend` and a new delta. Plain tags only: on Free Edition governed tags and ABAC masking work (a throwaway key, in a scratch schema, removed), but `pii` is not governed, so no masking; the steps are in [architecture.md](docs/architecture.md#tags). Bronze is not tagged; a definition change that recreates a table was not tried. The [checks](tests/integration/stage9b_tags_checks.sql) are OK |
 | 10 Bonus: manual SCD-2 | ⬜ |
 
 ### Follow-ups
@@ -161,3 +164,12 @@ manifest to test against.
   with 9 deltas, `delta_0009` (`SUP-00013`, 2026-01-09) is `CHECK` with `before_rows = 0` and no
   wrong rows (the same with the `main` query of `fct_spend`, 2026-12-02). Make the check judge
   only what the loaded data contains, for example `OK` when there are no rows to judge.
+- **`pii` on the flat bronze columns** (`supplier.contact_email`, `supplier.tax_id`): find the
+  bronze column of each configured silver column through the `rename` mapping (`SilverColumn.path`)
+  and tag it when the path is a single name. Nested struct fields, such as `cost_center.owner`,
+  stay untagged. Until then bronze relies on grants (engineers only); this project sets none
+  ([architecture.md](docs/architecture.md#tags)).
+- **Optional next stage: ABAC masking demo.** Make `pii` a governed tag with the allowed values
+  `email`, `tax_id`, `person_name`, add a masking function per kind and a column mask policy on a
+  schema. Governed tags and ABAC work on Free Edition (spike, 2026-12-02). Open: whether the
+  existing plain `pii` tags become governed, and `ASSIGN` for the user of `apply_tags`.

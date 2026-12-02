@@ -7,6 +7,7 @@ Each procedure ends with **Tried**: what of it has actually been run. Treat the 
 |---|---|
 | [Before any change](#before-any-change) | always |
 | [A failed ingest run](#a-failed-ingest-run) | you got the failure email |
+| [A failed apply_tags task](#a-failed-apply_tags-task) | the run failed, but the update and `reconcile` succeeded |
 | [New run or repair](#new-run-or-repair) | after the cause is known |
 | [Unresolved MISMATCH](#unresolved-mismatch) | `ingestion_log` keeps a `MISMATCH` |
 | [Full refresh](#full-refresh) | tables must be rebuilt from the files |
@@ -78,6 +79,37 @@ LIMIT 20;
 **Tried:** on `dev`, runs failed for a missing-column file and for an empty file, both emails
 arrived, and a later run succeeded. `SCHEMA_DRIFT` has local tests only. The event log query for
 errors has not been run, and no failure email of a `prod` run has been seen.
+
+## A failed apply_tags task
+
+The task `apply_tags` ([why it exists](architecture.md#tags)) runs after a successful update. If it
+fails, the run is `FAILED` and the job's failure email goes out, but:
+- **The data is fine.** The update and `reconcile` of that run succeeded and their results stay
+  valid. Only tags can be missing or out of date, and tags are metadata only.
+- **`run_log` has no failure row** for it, and `notify_on_failure` did not run: both look at the
+  update and `reconcile` only. The run page and the task output are the evidence.
+
+Read the output of the `apply_tags` task. A failed statement does not stop the others, so every
+failure is listed at the end, each with its statement and error.
+
+| Message | Likely cause | Fix |
+|---|---|---|
+| permission denied, `APPLY TAG`, or `ASSIGN` | the user of the job cannot tag that object, or `pii` has become a governed tag and the user lacks `ASSIGN` on it | grant it, or run the job as the owner of the objects |
+| `UC_TAG_POLICY_VALUE_NOT_ALLOWED` | `pii` is a governed tag and a kind in `pii_columns` is not among its allowed values | add the kind to the tag policy, or correct `pii_columns` |
+| `has no column [...] (pii_columns)` | a silver table of a source lacks a configured column: the configuration and the tables disagree | fix `conf/sources.yml` or the silver definition; deploy |
+| table or column not found | an object was dropped between the listing and the statement | run it again |
+
+Then run only that task, without a new pipeline update. Nothing depends on it, so a repair re-runs
+nothing else:
+
+```bash
+databricks jobs repair-run <run_id> --rerun-all-failed-tasks
+```
+
+or, from a fresh run, `databricks jobs run-now --json '{"job_id": <job id>, "only": ["apply_tags"]}'`
+(the job id: `databricks bundle summary -t <t>`). Check the result with
+[stage9b_tags_checks.sql](../tests/integration/stage9b_tags_checks.sql). A run that finds the tags in
+place prints `tags are up to date`.
 
 ## New run or repair
 
@@ -311,7 +343,7 @@ it. **What was deployed before that step stays deployed.**
 | Deploy: authentication | the token | create a new token **for the same user** and update the `DATABRICKS_TOKEN` secret. The deploy location contains the user name: another user would create a second set of resources over the same tables |
 | Deploy: asks for approval | which resource it would delete or recreate | stop. Review with `databricks bundle plan -t prod`; a recreated pipeline can lose its tables. Do not add `--auto-approve` to CD |
 | Set up | the job run | `setup` creates only what is missing. A changed column of an existing table needs a manual `ALTER TABLE` |
-| Ingest | `run_log`: [A failed ingest run](#a-failed-ingest-run) | fix the data or the code |
+| Ingest | `run_log`: [A failed ingest run](#a-failed-ingest-run); if only `apply_tags` failed: [A failed apply_tags task](#a-failed-apply_tags-task) | fix the data or the code |
 | Read the hash | the CLI error | check that the pipeline is deployed and has one wheel |
 | Smoke | the `FAILED` lines of the task | `package`: [Stale package check](#stale-package-check); `ingestion_log`: [Unresolved MISMATCH](#unresolved-mismatch); `bronze` or `fct_spend`: the pipeline update and its tables |
 | any, with a quota message, or compute that does not start | quota | Free Edition stops compute when the daily quota is used up. Wait for the reset, then run CD again |

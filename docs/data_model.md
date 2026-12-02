@@ -408,3 +408,29 @@ in [architecture.md §6](architecture.md#6-operational-tables-ops).
 | `built_at` | `STRING` | build time, ISO 8601 in UTC, or `unknown` |
 | `package_version` | `STRING` | `procurement.__version__` of the imported package; informative, a deploy does not change it |
 | `recorded_at` | `TIMESTAMP` | when the row was computed |
+
+## 8. Tags
+
+Plain Unity Catalog tags; metadata only, they mask nothing. Why, how they are applied and how
+masking could be added later: [architecture.md, Tags](architecture.md#tags).
+
+| Where | Tag |
+|---|---|
+| each schema | `layer` = `bronze`, `silver`, `gold` or `ops` (the schema name without the prefix), `domain` = `procurement` |
+| each streaming table and materialized view | `layer` = the layer of its schema |
+| a personal-data column | `pii` = the kind below |
+
+The personal-data columns come from `pii_columns` in [sources.yml](../conf/sources.yml). Each is
+tagged in the final silver table, in `silver_<source>_clean` and in `quarantine_<source>`, which
+hold the same values.
+
+| Source | Column | `pii` |
+|---|---|---|
+| `supplier` | `contact_email` | `email` |
+| `supplier` | `tax_id` | `tax_id` |
+| `cost_center` | `owner_email` | `email` |
+| `cost_center` | `owner_name` | `person_name` |
+| `purchase_order` | `buyer_name` | `person_name` |
+
+No gold column carries one of these. The bronze tables keep the raw values and are not tagged.
+Check: [stage9b_tags_checks.sql](../tests/integration/stage9b_tags_checks.sql).

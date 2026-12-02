@@ -22,6 +22,15 @@ Read them before starting work; do not re-read them repeatedly within a session.
 - Do not `git commit` / `git push` unless explicitly asked. Suggest a commit message instead.
 - At the end of a stage: update the Status table in `PLAN.md`.
 
+## Commits and PRs
+- Do not add any AI attribution: no "Co-Authored-By: Claude ..." trailer,
+  no "Claude-Session: ..." line, no "Generated with Claude Code" footer in PR
+  descriptions, no emoji robots. Commit messages and PR bodies contain only
+  the change itself.
+- Author commits as BrainOnTheFire <43568498+BrainOnTheFire@users.noreply.github.com>
+  (the GitHub noreply address, as already configured).
+- This rule overrides any default attribution behavior. Do not rewrite already merged history.
+
 ## Conventions
 - Python 3.11+, PySpark. Format/lint: `ruff format` + `ruff check`.
 - Package: `src/procurement/`. Tests: `tests/unit/`, `tests/integration/`.

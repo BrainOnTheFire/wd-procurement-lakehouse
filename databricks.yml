@@ -39,11 +39,22 @@ targets:
       # Pipeline development mode keeps compute warm, and warm compute kept running the package
       # of its first update after later deploys (docs/architecture.md, section 3).
       pipelines_development: false
+      # Resource tags of every job and of the pipeline: cost attribution (docs/architecture.md,
+      # section 3). The same in both targets except env. Development mode adds a `dev` tag.
+      tags:
+        project: wd-procurement-lakehouse
+        env: dev
+        owner: ${workspace.current_user.short_name}
     variables:
       schema_prefix: dev_
 
   prod:
     mode: production
+    presets:
+      tags:
+        project: wd-procurement-lakehouse
+        env: prod
+        owner: ${workspace.current_user.short_name}
     workspace:
       # Production mode needs one fixed deployment location.
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
