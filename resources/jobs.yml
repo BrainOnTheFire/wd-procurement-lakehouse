@@ -48,7 +48,7 @@ resources:
               # The folder that procurement.landing_path in resources/pipeline.yml names.
               - --landing-path=/Volumes/${var.catalog}/${var.schema_prefix}ops/landing
 
-        # Unity Catalog tags (docs/architecture.md, section 5). No run_if: it runs only if the
+        # Unity Catalog tags (docs/architecture.md, section 3). No run_if: it runs only if the
         # update succeeded. It is a leaf of the graph, so if it fails, the run fails and sends the
         # failure email; the update and the reconcile result stay valid.
         - task_key: apply_tags

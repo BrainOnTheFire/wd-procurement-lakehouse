@@ -31,7 +31,7 @@ LINES_REQUIRED_FIELDS = ("column", "table", "keys")
 LINES_OPTIONAL_FIELDS = ("types", "rules", "foreign_keys", "total")
 TOTAL_FIELDS = ("column", "of", "type")
 # The kinds of personal data that `pii_columns` may name. They are the values of the `pii` tag,
-# so a governed tag `pii` can later list exactly these (docs/architecture.md, section 5).
+# so a governed tag `pii` can later list exactly these (docs/architecture.md, section 3).
 PII_KINDS = ("email", "tax_id", "person_name")
 # Reason codes that sources.yml may use in `rules`; rules.py generates the other ones.
 RULE_CODES = ("BAD_ENUM", "OUT_OF_RANGE", "RULE_VIOLATION")
