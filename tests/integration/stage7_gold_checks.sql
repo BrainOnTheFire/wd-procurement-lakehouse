@@ -8,7 +8,7 @@
 -- rows disappear otherwise). tests/unit/generator/test_pit_showcase.py pins them.
 --
 -- The checks recalculate gold from silver in their own way instead of repeating the queries of
--- marts.py. The SQL warehouse has its own session time zone, so the UTC day of a timestamp is
+-- marts.py and fct_spend.sql. The SQL warehouse has its own session time zone, so the UTC day of a timestamp is
 -- computed without it: date_from_unix_date(floor(unix_timestamp(t) / 86400)).
 
 -- 1. fct_spend has one row per silver invoice, with its values, and nothing is missing. Each
@@ -486,3 +486,8 @@ SELECT e.table_name, a.columns,
 FROM expected AS e
 LEFT JOIN actual AS a ON a.table_name = e.table_name
 ORDER BY e.table_name;
+
+-- 8. Liquid clustering of fct_spend (fct_spend.sql). Not a query, so it has no `result` column:
+--    expected is one row with the value [["invoice_date"],["supplier_id"]]. DESCRIBE DETAIL
+--    cannot show it: it rejects a materialized view ("expects a table but ... is a view").
+SHOW TBLPROPERTIES procurement.dev_gold.fct_spend ('clusteringColumns');
