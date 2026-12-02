@@ -65,7 +65,6 @@ wd-procurement-lakehouse/
 │   │   ├── silver.py
 │   │   ├── gold.py
 │   │   ├── fct_spend.sql         # the one gold MV in SQL, with liquid clustering
-│   │   ├── sql_mv.py             # reads fct_spend.sql for the local tests
 │   │   ├── package.py            # records the imported package in ops.pipeline_package
 │   │   └── package_record.py     # the recorded row (unit-tested)
 │   ├── ops/
@@ -154,3 +153,11 @@ manifest to test against.
 | 9 CD & polish | ✅ done; the merge to `main` deployed `prod` and passed the smoke run ([first CD run](docs/architecture.md#first-cd-run)), after one [bootstrap by hand](docs/architecture.md#first-prod-deploy); the trigger is paused on both targets and `prod` holds day 0. [README](README.md) with both diagrams and the [runbook](docs/runbook.md) are written; whether the README explains the project in < 2 min has not been tried on a reader. The [demo script](docs/demo.md) is a draft, to be refined with a reviewer, and not rehearsed. Full refresh, repair and a failed CD run have not been run |
 | 9a SQL mart + liquid clustering | ✅ done; `fct_spend` moved from Python to [fct_spend.sql](src/procurement/pipeline/fct_spend.sql) in the same pipeline, with `${...}` configuration parameters, warn-only constraints and `CLUSTER BY (invoice_date, supplier_id)`. On `dev` the update recomputed it without a full refresh: 436 rows for 436 silver invoices, `SUP-00019` keeps `NET15` on its 20 earlier invoices and `INV-0000411` has `NET30`, `clusteringColumns` as expected, the time zone guard ran, stage 7 checks, smoke (4×OK) and the package check are OK. `CLUSTER BY AUTO` is accepted on Free Edition but chose no keys; `DESCRIBE DETAIL` rejects a materialized view ([architecture.md §5](docs/architecture.md#gold--materialized-views)) |
 | 10 Bonus: manual SCD-2 | ⬜ |
+
+### Follow-ups
+
+- **Stage 7 check 3 depends on how many deltas are loaded.** It expects invoices before every
+  planted terms change, so with more than delta 3 loaded a later change can have none: on `dev`
+  with 9 deltas, `delta_0009` (`SUP-00013`, 2026-01-09) is `CHECK` with `before_rows = 0` and no
+  wrong rows (the same with the `main` query of `fct_spend`, 2026-12-02). Make the check judge
+  only what the loaded data contains, for example `OK` when there are no rows to judge.

@@ -22,7 +22,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-PIPELINE_DIRECTORY = Path(__file__).parent
+# A test helper, not shipped in the wheel. The SQL file itself is a pipeline source in src/.
+PIPELINE_DIRECTORY = Path(__file__).parents[3] / "src" / "procurement" / "pipeline"
 FCT_SPEND_SQL = PIPELINE_DIRECTORY / "fct_spend.sql"
 
 _HEADER = re.compile(

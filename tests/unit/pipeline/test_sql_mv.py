@@ -7,7 +7,9 @@ import re
 
 import pytest
 
-from procurement.pipeline import marts, sql_mv
+from procurement.pipeline import marts
+
+from . import sql_mv
 
 VALID = """-- A comment.
 

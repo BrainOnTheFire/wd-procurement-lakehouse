@@ -1,7 +1,8 @@
 """The queries and expectations of the gold marts (docs/data_model.md section 6).
 
 Pure Python, so a local Spark session can run the same SQL as the pipeline. fct_spend is not
-here: it is defined in fct_spend.sql, with its expectations, and sql_mv.py reads it for the tests.
+here: it is defined in fct_spend.sql, with its expectations, and the test helper
+tests/unit/pipeline/sql_mv.py reads it for the tests.
 """
 
 # The time zone the queries are written for: it decides on which day a version starts

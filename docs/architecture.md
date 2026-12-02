@@ -374,8 +374,8 @@ pipeline: the SQL view reads the Python guard view, and the Python marts read `f
   files read with `spark.conf.get`, so `dev` and `prod` run one file.
 - **Expectations** are `CONSTRAINT ... EXPECT (...)` without `ON VIOLATION`, so they only warn,
   like `expect_all` before.
-- **Local tests:** `CREATE MATERIALIZED VIEW` runs only in a pipeline.
-  [sql_mv.py](../src/procurement/pipeline/sql_mv.py) splits the file at its one line `AS`. The
+- **Local tests:** `CREATE MATERIALIZED VIEW` runs only in a pipeline. The test helper
+  [sql_mv.py](../tests/unit/pipeline/sql_mv.py) splits the file at its one line `AS`. The
   header has a fixed layout: it is parsed (name, constraints, comment, clustering keys),
   rendered again and compared with the original, so an unknown clause such as `ON VIOLATION`
   fails the test instead of being skipped. The query is not parsed: the

@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pipeline.sql_mv import FCT_SPEND_SQL  # tests/unit/pipeline/sql_mv.py
 
 from procurement.ops.setup import SCHEMAS, VOLUMES
 from procurement.pipeline.marts import SESSION_TIME_ZONE
-from procurement.pipeline.sql_mv import FCT_SPEND_SQL
 
 ROOT = Path(__file__).parents[2]
 RESOURCES = ROOT / "resources"

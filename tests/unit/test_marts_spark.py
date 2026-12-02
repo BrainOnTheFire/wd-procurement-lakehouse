@@ -13,9 +13,10 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from pipeline import sql_mv  # tests/unit/pipeline/sql_mv.py
 
 from procurement.ops.merge import sql_literal
-from procurement.pipeline import marts, sql_mv
+from procurement.pipeline import marts
 
 pytestmark = pytest.mark.spark  # skipped without Java (tests/unit/conftest.py)
 
