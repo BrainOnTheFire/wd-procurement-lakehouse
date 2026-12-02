@@ -48,6 +48,22 @@ resources:
               # The folder that procurement.landing_path in resources/pipeline.yml names.
               - --landing-path=/Volumes/${var.catalog}/${var.schema_prefix}ops/landing
 
+        # Unity Catalog tags (docs/architecture.md, section 5). No run_if: it runs only if the
+        # update succeeded. It is a leaf of the graph, so if it fails, the run fails and sends the
+        # failure email; the update and the reconcile result stay valid.
+        - task_key: apply_tags
+          depends_on:
+            - task_key: ingest_pipeline
+          max_retries: 0
+          disable_auto_optimization: true
+          environment_key: default
+          spark_python_task:
+            python_file: ../jobs/apply_tags.py
+            parameters:
+              - --catalog=${var.catalog}
+              - --schema-prefix=${var.schema_prefix}
+              - --sources-path=${workspace.file_path}/conf/sources.yml
+
         - task_key: notify_on_failure
           # run_if looks at these tasks, so both are listed.
           depends_on:
