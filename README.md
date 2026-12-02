@@ -29,6 +29,11 @@ bronze → validated and quarantined rows → silver → gold. Python tasks only
 
 10 source files → 11 silver tables → 3 gold marts. [Columns, rules and metrics](docs/data_model.md).
 
+Governance: schemas, tables and personal-data columns carry Unity Catalog tags (`layer`, `domain`,
+`pii`), and the jobs and the pipeline carry resource tags (`project`, `env`, `owner`). Tags are
+metadata only; masking would need `pii` as a governed tag and an ABAC policy, which is described
+but not built. [Tags](docs/architecture.md#tags).
+
 The pipeline mixes Python and SQL: `fct_spend` is a SQL materialized view
 ([fct_spend.sql](src/procurement/pipeline/fct_spend.sql)) with liquid clustering on
 `invoice_date, supplier_id`, and the other marts are Python. At this data volume the clustering
