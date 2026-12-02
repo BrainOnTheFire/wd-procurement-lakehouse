@@ -8,6 +8,7 @@ import yaml
 
 from procurement.ops.setup import SCHEMAS, VOLUMES
 from procurement.pipeline.marts import SESSION_TIME_ZONE
+from procurement.pipeline.sql_mv import FCT_SPEND_SQL
 
 ROOT = Path(__file__).parents[2]
 RESOURCES = ROOT / "resources"
@@ -66,11 +67,15 @@ def test_source_files_exist(pipeline):
     assert all(path.is_file() for path in source_files(pipeline))
 
 
+# Python reads a key with spark.conf.get("..."); SQL names it as ${...}.
+CONFIGURATION_KEY = {".py": r'spark\.conf\.get\("([^"]+)"\)', ".sql": r"\$\{([^}]+)\}"}
+
+
 def test_code_and_definition_use_the_same_configuration_keys(pipeline):
     read = {
         key
         for path in source_files(pipeline)
-        for key in re.findall(r'spark\.conf\.get\("([^"]+)"\)', path.read_text(encoding="utf-8"))
+        for key in re.findall(CONFIGURATION_KEY[path.suffix], path.read_text(encoding="utf-8"))
     }
 
     # `spark.*` entries are settings for the engine; the code does not read them.
@@ -80,8 +85,13 @@ def test_code_and_definition_use_the_same_configuration_keys(pipeline):
 def test_every_layer_is_a_source_file_of_the_pipeline(pipeline):
     names = [path.name for path in source_files(pipeline)]
 
-    # package.py is not a layer: it records which package code the update ran.
-    assert names == ["bronze.py", "silver.py", "gold.py", "package.py"]
+    # Gold is gold.py and fct_spend.sql. package.py is not a layer: it records which package
+    # code the update ran.
+    assert names == ["bronze.py", "silver.py", "gold.py", "fct_spend.sql", "package.py"]
+
+
+def test_the_only_sql_source_is_the_one_the_local_tests_read(pipeline):
+    assert [path for path in source_files(pipeline) if path.suffix == ".sql"] == [FCT_SPEND_SQL]
 
 
 def test_the_session_time_zone_is_pinned_to_the_one_of_the_local_tests(pipeline):

@@ -1,10 +1,11 @@
 """The queries and expectations of the gold marts (docs/data_model.md section 6).
 
-Pure Python, so a local Spark session can run the same SQL as the pipeline.
+Pure Python, so a local Spark session can run the same SQL as the pipeline. fct_spend is not
+here: it is defined in fct_spend.sql, with its expectations, and sql_mv.py reads it for the tests.
 """
 
-# The time zone the queries are written for: it decides on which day a version starts.
-# resources/pipeline.yml and the local tests set it.
+# The time zone the queries are written for: it decides on which day a version starts
+# (the point-in-time joins of fct_spend.sql). resources/pipeline.yml and the local tests set it.
 SESSION_TIME_ZONE = "UTC"
 
 # The guard: an update must fail if the setting above is not applied. The name is compared, so
@@ -19,11 +20,6 @@ TIME_ZONE_CONDITION = f"tz = '{SESSION_TIME_ZONE}'"
 PAYMENT_CHECKS_VIEW = "invoice_payment_checks"
 
 # Warn only: a row that breaks one stays in its dataset. No predicate can be NULL.
-FCT_SPEND_EXPECTATIONS = {
-    "supplier_version_found": "supplier_version_start IS NOT NULL",
-    "cost_center_version_found": "po_id IS NULL OR cost_center_version_start IS NOT NULL",
-    "exchange_rate_found": "rate_to_usd IS NOT NULL",
-}
 PAYMENT_EXPECTATIONS = {
     "paid_on_or_after_invoice_date": "payment_date >= invoice_date",
     "same_currency_as_invoice": "currency_code = invoice_currency_code",
@@ -35,20 +31,6 @@ UNCOMMITTED_ORDER_STATUSES = ("DRAFT", "CANCELLED")
 VOID_INVOICE_STATUS = "VOID"
 
 
-def _as_of(version: str, day: str) -> str:
-    """True for the one SCD-2 version of `version` that is valid on `day`, a DATE.
-
-    The comparison is by day, in the session time zone (UTC in the pipeline): a version is
-    valid from the day it starts up to, not including, the day it ends. So a change applies
-    to the documents of its own day, and of two versions that start on one day the earlier
-    one is never valid.
-    """
-    return (
-        f"to_date({version}.__START_AT) <= {day} "
-        f"AND ({version}.__END_AT IS NULL OR {day} < to_date({version}.__END_AT))"
-    )
-
-
 def _usd(amount: str) -> str:
     """`amount` converted with the rate joined as `r`, rounded half up to cents."""
     return f"CAST(round({amount} * r.rate_to_usd, 2) AS DECIMAL(18,2))"
@@ -57,52 +39,6 @@ def _usd(amount: str) -> str:
 def _rate_join(document: str, day: str) -> str:
     """Join on the whole key of `exchange_rate`, so at most one rate matches."""
     return f"r.rate_date = {day} AND r.currency_code = {document}.currency_code"
-
-
-def fct_spend_query(silver: str) -> str:
-    """One row per invoice, with its dimensions as of the business dates.
-
-    Every join is a left join: an invoice stays even if something it needs is missing, and
-    the expectations report it.
-    """
-    return f"""
-SELECT
-  i.invoice_id,
-  i.po_id,
-  i.supplier_id,
-  i.invoice_date,
-  trunc(i.invoice_date, 'MM') AS invoice_month,
-  i.due_date,
-  i.status,
-  i.currency_code,
-  i.amount,
-  i.tax_amount,
-  s.supplier_name,
-  s.country_code AS supplier_country_code,
-  s.spend_category_id,
-  s.payment_terms_code,
-  s.__START_AT AS supplier_version_start,
-  t.due_days AS payment_terms_due_days,
-  date_add(i.invoice_date, t.due_days) AS terms_due_date,
-  o.order_date,
-  o.cost_center_id,
-  c.cost_center_name,
-  c.__START_AT AS cost_center_version_start,
-  r.rate_to_usd,
-  {_usd("i.amount")} AS amount_usd,
-  {_usd("i.tax_amount")} AS tax_amount_usd
-FROM {silver}.supplier_invoice AS i
-LEFT JOIN {silver}.supplier AS s
-  ON s.supplier_id = i.supplier_id AND {_as_of("s", "i.invoice_date")}
-LEFT JOIN {silver}.payment_terms AS t
-  ON t.payment_terms_code = s.payment_terms_code
-LEFT JOIN {silver}.purchase_order AS o
-  ON o.po_id = i.po_id
-LEFT JOIN {silver}.cost_center AS c
-  ON c.cost_center_id = o.cost_center_id AND {_as_of("c", "o.order_date")}
-LEFT JOIN {silver}.exchange_rate AS r
-  ON {_rate_join("i", "i.invoice_date")}
-"""
 
 
 def invoice_payment_checks_query(silver: str) -> str:

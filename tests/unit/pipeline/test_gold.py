@@ -1,7 +1,8 @@
 """Run gold.py with stand-ins for Lakeflow and Spark.
 
 These tests cover what the code asks for, not what Lakeflow does with it. What the queries
-return is covered by tests/unit/test_marts_spark.py.
+return is covered by tests/unit/test_marts_spark.py. fct_spend is not in gold.py: it is
+defined in fct_spend.sql (tests/unit/pipeline/test_sql_mv.py).
 """
 
 import runpy
@@ -16,22 +17,7 @@ from procurement.pipeline import marts
 
 ROOT = Path(__file__).parents[3]
 SILVER, GOLD = "test.silver", "test.gold"
-MARTS = ("fct_spend", "supplier_payment_performance", "spend_by_category_month")
-
-
-class FakeFrame(str):
-    """The text of a query or table name, followed by the DataFrame calls made on it."""
-
-    def __new__(cls, source: str, *calls):
-        frame = super().__new__(cls, source)
-        frame.calls = calls
-        return frame
-
-    def crossJoin(self, other):
-        return FakeFrame(self, *self.calls, ("crossJoin", str(other)))
-
-    def drop(self, *columns):
-        return FakeFrame(self, *self.calls, ("drop", *columns))
+PYTHON_MARTS = ("supplier_payment_performance", "spend_by_category_month")
 
 
 class FakePipelines(types.ModuleType):
@@ -77,8 +63,7 @@ def pipeline():
     conf = {"procurement.silver_schema": SILVER, "procurement.gold_schema": GOLD}
     spark = types.SimpleNamespace(
         conf=types.SimpleNamespace(get=conf.__getitem__),
-        sql=FakeFrame,  # a dataset then compares equal to the text of its query
-        read=types.SimpleNamespace(table=FakeFrame),
+        sql=str,  # a dataset then returns the text of its query
     )
     builder = types.SimpleNamespace(getOrCreate=lambda: spark)
     with pytest.MonkeyPatch.context() as patch:
@@ -89,13 +74,14 @@ def pipeline():
         yield fake
 
 
-def test_gold_is_three_materialized_views_and_two_temporary_views(pipeline):
+def test_gold_py_is_two_materialized_views_and_two_temporary_views(pipeline):
     kinds = {name: kind for name, (kind, _) in pipeline.datasets.items()}
 
+    # fct_spend is not among them: its only definition is fct_spend.sql.
     assert kinds == {
         marts.TIME_ZONE_GUARD_VIEW: "temporary_view",
         marts.PAYMENT_CHECKS_VIEW: "temporary_view",
-        **{f"{GOLD}.{mart}": "materialized_view" for mart in MARTS},
+        **{f"{GOLD}.{mart}": "materialized_view" for mart in PYTHON_MARTS},
     }
 
 
@@ -104,7 +90,6 @@ def test_gold_is_three_materialized_views_and_two_temporary_views(pipeline):
     [
         (marts.TIME_ZONE_GUARD_VIEW, "SELECT current_timezone() AS tz"),
         (marts.PAYMENT_CHECKS_VIEW, marts.invoice_payment_checks_query(SILVER)),
-        (f"{GOLD}.fct_spend", marts.fct_spend_query(SILVER)),
         (
             f"{GOLD}.supplier_payment_performance",
             marts.supplier_payment_performance_query(SILVER, GOLD),
@@ -128,7 +113,6 @@ def test_the_expectations_warn_on_their_datasets(pipeline):
 
     assert expected == {
         marts.PAYMENT_CHECKS_VIEW: marts.PAYMENT_EXPECTATIONS,
-        f"{GOLD}.fct_spend": marts.FCT_SPEND_EXPECTATIONS,
         f"{GOLD}.spend_by_category_month": marts.SPEND_BY_CATEGORY_EXPECTATIONS,
     }
 
@@ -143,21 +127,9 @@ def test_only_the_time_zone_guard_can_fail_an_update(pipeline):
     assert failing == {marts.TIME_ZONE_GUARD_VIEW: {"session_time_zone_is_utc": "tz = 'UTC'"}}
 
 
-def test_fct_spend_reads_the_guard_so_that_the_guard_runs(pipeline):
-    """Lakeflow does not evaluate the expectations of a view that no table reads."""
-    calls = {name: function().calls for name, (_, function) in pipeline.datasets.items()}
-
-    # One row, so the cross join adds no invoice, and its column is dropped again.
-    assert calls.pop(f"{GOLD}.fct_spend") == (
-        ("crossJoin", marts.TIME_ZONE_GUARD_VIEW),
-        ("drop", "tz"),
-    )
-    assert set(calls.values()) == {()}
-
-
-@pytest.mark.parametrize("mart", ["supplier_payment_performance", "spend_by_category_month"])
+@pytest.mark.parametrize("mart", PYTHON_MARTS)
 def test_the_other_marts_come_after_the_guard(pipeline, mart):
-    """They read fct_spend, so a failed guard stops them too."""
+    """They read fct_spend, which reads the guard, so a failed guard stops them too."""
     _, function = pipeline.datasets[f"{GOLD}.{mart}"]
 
     assert f"FROM {GOLD}.fct_spend" in function()
