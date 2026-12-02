@@ -19,6 +19,9 @@ resources:
             path: ../src/procurement/pipeline/silver.py
         - file:
             path: ../src/procurement/pipeline/gold.py
+        # Gold too: fct_spend in SQL. ${procurement.*} in it are the configuration keys below.
+        - file:
+            path: ../src/procurement/pipeline/fct_spend.sql
         # Not a layer: records which package code the update ran.
         - file:
             path: ../src/procurement/pipeline/package.py

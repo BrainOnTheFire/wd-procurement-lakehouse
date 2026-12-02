@@ -6,8 +6,12 @@
                          +------> supplier_payment_performance
     silver invoice_payment + supplier_invoice -> invoice_payment_checks (view) ----^
 
+fct_spend is defined in SQL, in fct_spend.sql, a source file of the same pipeline. The datasets
+here read it by its name, and it reads the guard view defined here: Lakeflow resolves names
+across the Python and SQL files of a pipeline.
+
 Runs only inside the pipeline. The queries are in marts.py. Tables are fully qualified with
-the silver or gold schema; the view is named without one.
+the silver or gold schema; the views are named without one.
 """
 
 from pyspark import pipelines as dp
@@ -23,7 +27,8 @@ gold = spark.conf.get("procurement.gold_schema")
 
 
 # Fails the update if the session time zone is not the one set in resources/pipeline.yml.
-# A view is only evaluated, with its expectations, when a table reads it: fct_spend does.
+# A view is only evaluated, with its expectations, when a table reads it: fct_spend.sql does,
+# and the other marts read fct_spend, so a failed guard stops all of gold.
 @dp.temporary_view(name=marts.TIME_ZONE_GUARD_VIEW)
 @dp.expect_or_fail(marts.TIME_ZONE_EXPECTATION, marts.TIME_ZONE_CONDITION)
 def session_time_zone_guard():
@@ -35,18 +40,6 @@ def session_time_zone_guard():
 @dp.expect_all(marts.PAYMENT_EXPECTATIONS)
 def invoice_payment_checks():
     return spark.sql(marts.invoice_payment_checks_query(silver))
-
-
-@dp.materialized_view(
-    name=f"{gold}.fct_spend",
-    comment="One row per invoice, with supplier and cost center as of the business date, in USD.",
-)
-@dp.expect_all(marts.FCT_SPEND_EXPECTATIONS)
-def fct_spend():
-    # The guard has one row, so this adds none; the other marts read fct_spend, so a failed
-    # guard stops all of gold.
-    guard = spark.read.table(marts.TIME_ZONE_GUARD_VIEW)
-    return spark.sql(marts.fct_spend_query(silver)).crossJoin(guard).drop("tz")
 
 
 @dp.materialized_view(

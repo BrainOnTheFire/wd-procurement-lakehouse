@@ -337,6 +337,9 @@ All invoices, whatever their status. Every join is a left join.
 
 A non-PO invoice has no `order_date` and no cost center. Without a rate, the USD columns are `NULL`.
 
+Defined in SQL ([fct_spend.sql](../src/procurement/pipeline/fct_spend.sql)) and clustered by
+`invoice_date, supplier_id` ([why](architecture.md#gold--materialized-views)).
+
 ### 6.2 `supplier_payment_performance`
 `VOID` invoices are left out; all others count, `DISPUTED` too. Columns: `supplier_id`,
 `invoice_month`, `supplier_name` (the current one) and:

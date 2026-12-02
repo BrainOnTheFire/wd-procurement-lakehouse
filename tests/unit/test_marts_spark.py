@@ -3,6 +3,9 @@
 Skipped when Java is not available; CI installs it. Every table is a temporary view, and the
 schema is removed from the queries before they run: a schema of its own would need a catalog
 on disk. The SCD-2 versions are written by hand: AUTO CDC exists only in the pipeline.
+
+fct_spend runs the query of fct_spend.sql itself, with the ${...} parameters replaced as the
+pipeline does, and its expectations are the CONSTRAINTs of that file.
 """
 
 import re
@@ -10,6 +13,7 @@ from datetime import date
 from decimal import Decimal
 
 import pytest
+from pipeline import sql_mv  # tests/unit/pipeline/sql_mv.py
 
 from procurement.ops.merge import sql_literal
 from procurement.pipeline import marts
@@ -17,6 +21,10 @@ from procurement.pipeline import marts
 pytestmark = pytest.mark.spark  # skipped without Java (tests/unit/conftest.py)
 
 SILVER, GOLD = "test_silver", "test_gold"
+
+# The SQL source of fct_spend, and the pipeline configuration its parameters are replaced with.
+FCT_SPEND = sql_mv.read()
+CONFIGURATION = {"procurement.silver_schema": SILVER, "procurement.gold_schema": GOLD}
 
 VERSION = {"__START_AT": "TIMESTAMP", "__END_AT": "TIMESTAMP"}
 
@@ -211,7 +219,10 @@ class Marts:
         for name, columns in TABLES.items():
             rows = tables.get(name, defaults.get(name, []))
             self.spark.sql(_table_query(columns, rows)).createOrReplaceTempView(name)
-        fct = self.spark.sql(local(marts.fct_spend_query(SILVER)))
+        # fct_spend.sql cross joins the guard, as in the pipeline.
+        guard = self.spark.sql(marts.TIME_ZONE_GUARD_QUERY)
+        guard.createOrReplaceTempView(marts.TIME_ZONE_GUARD_VIEW)
+        fct = self.spark.sql(local(sql_mv.substitute(FCT_SPEND.query, CONFIGURATION)))
         fct.createOrReplaceTempView("fct_spend")
         checks = self.spark.sql(local(marts.invoice_payment_checks_query(SILVER)))
         checks.createOrReplaceTempView(marts.PAYMENT_CHECKS_VIEW)
@@ -290,6 +301,31 @@ def test_the_supplier_version_is_chosen_by_the_day_of_the_invoice(run, invoice_d
     assert row["payment_terms_code"] == terms
 
 
+@pytest.mark.parametrize(
+    ("day", "valid"),
+    [
+        ("2026-01-01", False),  # the day before to_date(__START_AT)
+        ("2026-01-02", True),  # exactly to_date(__START_AT), although it starts at 21:48
+        ("2026-01-04", True),
+        ("2026-01-05", False),  # exactly to_date(__END_AT), although it ends at 08:00
+    ],
+)
+def test_a_version_is_valid_from_its_start_day_up_to_not_including_its_end_day(run, day, valid):
+    # One closed version and no other, so only the bounds of that version decide.
+    start, end = CHANGE, "2026-01-05T08:00:00Z"
+
+    row = run(
+        supplier=[supplier("NET30", start, end)],
+        cost_center=[cost_center("Name", start, end)],
+        purchase_order=[order(day=day)],
+        supplier_invoice=[invoice(day=day, po_id="PO-1")],
+    ).invoices()["INV-1"]
+
+    # The supplier as of the invoice date, the cost center as of the order date.
+    assert (row["payment_terms_code"] == "NET30") is valid
+    assert (row["cost_center_name"] == "Name") is valid
+
+
 def test_a_version_that_starts_at_midnight_gives_one_row(run):
     midnight = "2026-01-02T00:00:00Z"
     tables = run(
@@ -359,7 +395,7 @@ def test_an_invoice_before_the_first_version_is_kept_and_reported(run):
     ):
         assert row[column] is None, column
     assert row["amount_usd"] == Decimal("100.00")
-    assert failed(tables.fct_spend(), marts.FCT_SPEND_EXPECTATIONS, "invoice_id") == {
+    assert failed(tables.fct_spend(), FCT_SPEND.expectations, "invoice_id") == {
         "supplier_version_found": ["INV-1"]
     }
 
@@ -398,6 +434,21 @@ def test_fct_spend_columns_and_types(run):
     ]
 
 
+def test_fct_spend_is_clustered_by_columns_of_its_own(run):
+    columns = run().fct_spend().columns
+
+    assert FCT_SPEND.cluster_by
+    assert set(FCT_SPEND.cluster_by) <= set(columns)
+
+
+def test_fct_spend_cannot_run_without_the_time_zone_guard(run, spark):
+    run()
+    spark.catalog.dropTempView(marts.TIME_ZONE_GUARD_VIEW)
+
+    with pytest.raises(Exception, match=marts.TIME_ZONE_GUARD_VIEW):
+        spark.sql(local(sql_mv.substitute(FCT_SPEND.query, CONFIGURATION))).collect()
+
+
 def test_the_cost_center_is_as_of_the_order_date_and_the_supplier_as_of_the_invoice(run):
     tables = run(
         supplier=[supplier("NET15", DAY0, CHANGE), supplier("NET30", CHANGE)],
@@ -413,7 +464,7 @@ def test_the_cost_center_is_as_of_the_order_date_and_the_supplier_as_of_the_invo
     assert row["payment_terms_code"] == "NET30"
     assert row["terms_due_date"] == date(2026, 2, 9)  # invoice_date + 30 days
     assert row["invoice_month"] == date(2026, 1, 1)
-    assert failed(tables.fct_spend(), marts.FCT_SPEND_EXPECTATIONS, "invoice_id") == {}
+    assert failed(tables.fct_spend(), FCT_SPEND.expectations, "invoice_id") == {}
 
 
 def test_a_non_po_invoice_has_no_cost_center_and_breaks_nothing(run):
@@ -427,7 +478,7 @@ def test_a_non_po_invoice_has_no_cost_center_and_breaks_nothing(run):
     row = tables.invoices()["INV-1"]
 
     assert (row["po_id"], row["order_date"], row["cost_center_id"]) == (None, None, None)
-    assert failed(tables.fct_spend(), marts.FCT_SPEND_EXPECTATIONS, "invoice_id") == {}
+    assert failed(tables.fct_spend(), FCT_SPEND.expectations, "invoice_id") == {}
 
 
 def test_an_order_before_the_first_cost_center_version_is_reported(run):
@@ -442,7 +493,7 @@ def test_an_order_before_the_first_cost_center_version_is_reported(run):
     row = tables.invoices()["INV-1"]
 
     assert (row["cost_center_id"], row["cost_center_name"]) == ("CC-1", None)
-    assert failed(tables.fct_spend(), marts.FCT_SPEND_EXPECTATIONS, "invoice_id") == {
+    assert failed(tables.fct_spend(), FCT_SPEND.expectations, "invoice_id") == {
         "cost_center_version_found": ["INV-1"]
     }
 
@@ -470,7 +521,7 @@ def test_a_missing_rate_keeps_the_invoice_without_usd_amounts(run):
     row = tables.invoices()["INV-1"]
 
     assert (row["amount"], row["amount_usd"], row["tax_amount_usd"]) == (100, None, None)
-    assert failed(tables.fct_spend(), marts.FCT_SPEND_EXPECTATIONS, "invoice_id") == {
+    assert failed(tables.fct_spend(), FCT_SPEND.expectations, "invoice_id") == {
         "exchange_rate_found": ["INV-1"]
     }
 
