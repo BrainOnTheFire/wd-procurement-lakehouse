@@ -8,8 +8,8 @@
 -- rows disappear otherwise). tests/unit/generator/test_pit_showcase.py pins them.
 --
 -- The checks recalculate gold from silver in their own way instead of repeating the queries of
--- marts.py and fct_spend.sql. The SQL warehouse has its own session time zone, so the UTC day of a timestamp is
--- computed without it: date_from_unix_date(floor(unix_timestamp(t) / 86400)).
+-- marts.py and fct_spend.sql. The SQL warehouse has its own session time zone, so the UTC day
+-- of a timestamp is computed without it: date_from_unix_date(floor(unix_timestamp(t) / 86400)).
 
 -- 1. fct_spend has one row per silver invoice, with its values, and nothing is missing. Each
 --    dimension version is the latest one that had started on the business date, in UTC days

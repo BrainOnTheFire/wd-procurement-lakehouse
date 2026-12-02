@@ -29,6 +29,12 @@ bronze → validated and quarantined rows → silver → gold. Python tasks only
 
 10 source files → 11 silver tables → 3 gold marts. [Columns, rules and metrics](docs/data_model.md).
 
+The pipeline mixes Python and SQL: `fct_spend` is a SQL materialized view
+([fct_spend.sql](src/procurement/pipeline/fct_spend.sql)) with liquid clustering on
+`invoice_date, supplier_id`, and the other marts are Python. At this data volume the clustering
+is a demonstration, not a speed-up; with real query history, `CLUSTER BY AUTO` would be the
+default. [Why](docs/architecture.md#gold--materialized-views).
+
 ## Results
 
 Measured on 2026-11-28 on `small` scale data (seed 42). These are single runs on little data, not

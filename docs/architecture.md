@@ -357,9 +357,48 @@ generator never removes lines.
 - `supplier_payment_performance` — days-to-pay, on-time % vs payment terms.
 - `spend_by_category_month` — spend rolled up through the category hierarchy.
 
-Columns and metric definitions: [data_model.md §6](data_model.md#6-gold-marts). The queries are
-plain SQL in [marts.py](../src/procurement/pipeline/marts.py), so
-[local tests](../tests/unit/test_marts_spark.py) run the same SQL as the pipeline.
+Columns and metric definitions: [data_model.md §6](data_model.md#6-gold-marts).
+
+**Python and SQL in one pipeline.** `fct_spend` is defined in SQL, in
+[fct_spend.sql](../src/procurement/pipeline/fct_spend.sql) (`CREATE MATERIALIZED VIEW`), a source
+file of the same pipeline next to [gold.py](../src/procurement/pipeline/gold.py). The other two
+marts and the two temporary views stay in Python, with their queries as plain SQL in
+[marts.py](../src/procurement/pipeline/marts.py). Lakeflow resolves names across the files of a
+pipeline: the SQL view reads the Python guard view, and the Python marts read `fct_spend`.
+- **Why only one mart:** it is enough to show the mix, and `fct_spend` is the plainest of the
+  three (joins, no aggregation), so its SQL reads well on its own. Its query and expectations
+  exist only in the `.sql` file.
+- **No hardcoded catalog or schema:** the file names tables as
+  `${procurement.silver_schema}.supplier_invoice` and `${procurement.gold_schema}.fct_spend`.
+  Lakeflow replaces `${key}` with the pipeline `configuration`, the same keys that the Python
+  files read with `spark.conf.get`, so `dev` and `prod` run one file.
+- **Expectations** are `CONSTRAINT ... EXPECT (...)` without `ON VIOLATION`, so they only warn,
+  like `expect_all` before.
+- **Local tests:** `CREATE MATERIALIZED VIEW` runs only in a pipeline.
+  [sql_mv.py](../src/procurement/pipeline/sql_mv.py) splits the file at its one line `AS`. The
+  header has a fixed layout: it is parsed (name, constraints, comment, clustering keys),
+  rendered again and compared with the original, so an unknown clause such as `ON VIOLATION`
+  fails the test instead of being skipped. The query is not parsed: the
+  [local tests](../tests/unit/test_marts_spark.py) replace the `${...}` parameters and run it,
+  with the constraints as the expectations they check. The Python marts run their own SQL from
+  `marts.py` in the same tests.
+
+**Liquid clustering.** `fct_spend` is `CLUSTER BY (invoice_date, supplier_id)`. These keys fit
+the queries that filter it: a range of invoice dates (a month is a range of days, so
+`invoice_month` gains nothing over `invoice_date`), a supplier, or both, as the checks of
+SUP-00019 do. The two marts built on it read all of it, so clustering does not make them faster.
+- **A demonstration, not a speed-up:** `fct_spend` has a few hundred rows in a few files, and
+  there is nothing to skip. The point is the syntax, the check (below) and the choice of keys.
+- **Explicit keys, not `CLUSTER BY AUTO`.** AUTO lets predictive optimization choose the keys from
+  the query history, and this project has almost none. In production, with real queries, AUTO
+  would be the default choice.
+- **Checked on `dev` (2026-12-02):** `SHOW TBLPROPERTIES ... ('clusteringColumns')` shows
+  `[["invoice_date"],["supplier_id"]]`; `DESCRIBE TABLE EXTENDED` has a section
+  `# Clustering Information`. `DESCRIBE DETAIL` does not work on a materialized view ("expects a
+  table but ... is a view"). In a spike, `CLUSTER BY AUTO` on a materialized view was accepted
+  (`clusterByAuto = true`), with `clusteringColumns = []`: no keys chosen yet.
+- **No full refresh needed:** the update after the switch from Python to SQL with clustering
+  recomputed `fct_spend` on its own (a changed definition).
 
 **Point-in-time join.** A business date is a `DATE`, `__START_AT` / `__END_AT` are timestamps.
 They are compared by day:
@@ -402,7 +441,9 @@ their counts under the flow of the mart, with the view as `dataset` (checked on 
   arrive.
 - **A view that no table reads is not evaluated.** The first version of the guard, read by
   nothing, had no expectation results at all. `fct_spend` therefore cross joins its one row and
-  drops the column; the other marts read `fct_spend`, so they come after the guard.
+  selects none of its columns; the other marts read `fct_spend`, so they come after the guard.
+  This works across languages: with `fct_spend` in SQL and the guard in Python, the event log of
+  the update has the guard result (`dev`, 2026-12-02).
 - **Limit: the guard runs when `fct_spend` is refreshed, not in every update.** In an update
   that planned `fct_spend` as `NO_OP`, there was no guard result. `fct_spend` is the only mart
   that takes the day of a timestamp, and a `NO_OP` calculates nothing.
@@ -588,7 +629,9 @@ Checked on `dev` (2026-11-28) with two builds of one commit, both with uncommitt
 - The record is a flow of its own. It does not prove that every other table of the same update was
   refreshed, so check the state of the update too.
 - The hash covers the package files only: not `conf/`, and not the copies of the pipeline source
-  files that Lakeflow runs from the workspace files.
+  files that Lakeflow runs from the workspace files. `fct_spend.sql` is a package file like
+  `gold.py`: it is in the wheel and in the hash, but Lakeflow runs its workspace copy, which is
+  always that of the last deploy.
 - Deploying identical package code again keeps the hash, so the check can be OK before any update
   has run that deploy.
 
@@ -727,6 +770,7 @@ others on every run.
 | Limited outbound internet | generator uses the stdlib + pyarrow only; no downloads at runtime; no task sends mail, the job's own failure notification does (delivered on `dev`, 2026-11-28) |
 | Fair-usage quota | demo-sized volumes (data_model.md), `small` scale for tests |
 | Single workspace | dev/prod via bundle targets + schema prefix |
+| Removed datasets stay | a materialized view whose definition is removed from the pipeline is not dropped by the next update: it stays queryable (`dev`, 2026-12-02). Drop it by hand |
 
 ## 9. Optional bonus — SCD-2 "by hand"
 

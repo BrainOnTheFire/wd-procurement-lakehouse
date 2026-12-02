@@ -64,6 +64,8 @@ wd-procurement-lakehouse/
 │   │   ├── bronze.py
 │   │   ├── silver.py
 │   │   ├── gold.py
+│   │   ├── fct_spend.sql         # the one gold MV in SQL, with liquid clustering
+│   │   ├── sql_mv.py             # reads fct_spend.sql for the local tests
 │   │   ├── package.py            # records the imported package in ops.pipeline_package
 │   │   └── package_record.py     # the recorded row (unit-tested)
 │   ├── ops/
@@ -150,4 +152,5 @@ manifest to test against.
 | 7a Package freshness | ✅ done; on `dev` pipeline development mode is off, and each of two consecutive deploys ran its new code, on new compute, in an update of 148–158 s (103–114 s on warm compute). The [package check](tests/integration/stage7a_package_checks.sql) was OK after a deploy and update, NOT OK after a deploy without an update, and OK after the next one; the stage 5–7 checks are OK ([how it works](docs/architecture.md#package-record-and-check)) |
 | 8 Job & ops | ✅ done; on `dev` the file arrival trigger on the managed `landing` Volume started deltas 4–8 by itself; the full job reconciled 68 files, failed with `notify_on_failure` on a missing-column file (delta 6) and an empty file (delta 7), and succeeded again on delta 8; the [stage 8 checks](tests/integration/stage8_job_ops_checks.sql) and those of stages 4–7a are OK. Both failed runs sent their email. The trigger is now paused on `dev` by default; `SCHEMA_DRIFT` is tested locally only ([results](docs/architecture.md#checked-on-dev-2026-11-28)) |
 | 9 CD & polish | ✅ done; the merge to `main` deployed `prod` and passed the smoke run ([first CD run](docs/architecture.md#first-cd-run)), after one [bootstrap by hand](docs/architecture.md#first-prod-deploy); the trigger is paused on both targets and `prod` holds day 0. [README](README.md) with both diagrams and the [runbook](docs/runbook.md) are written; whether the README explains the project in < 2 min has not been tried on a reader. The [demo script](docs/demo.md) is a draft, to be refined with a reviewer, and not rehearsed. Full refresh, repair and a failed CD run have not been run |
+| 9a SQL mart + liquid clustering | ✅ done; `fct_spend` moved from Python to [fct_spend.sql](src/procurement/pipeline/fct_spend.sql) in the same pipeline, with `${...}` configuration parameters, warn-only constraints and `CLUSTER BY (invoice_date, supplier_id)`. On `dev` the update recomputed it without a full refresh: 436 rows for 436 silver invoices, `SUP-00019` keeps `NET15` on its 20 earlier invoices and `INV-0000411` has `NET30`, `clusteringColumns` as expected, the time zone guard ran, stage 7 checks, smoke (4×OK) and the package check are OK. `CLUSTER BY AUTO` is accepted on Free Edition but chose no keys; `DESCRIBE DETAIL` rejects a materialized view ([architecture.md §5](docs/architecture.md#gold--materialized-views)) |
 | 10 Bonus: manual SCD-2 | ⬜ |
