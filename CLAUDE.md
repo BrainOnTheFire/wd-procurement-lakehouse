@@ -27,7 +27,8 @@ Read them before starting work; do not re-read them repeatedly within a session.
   no "Claude-Session: ..." line, no "Generated with Claude Code" footer in PR
   descriptions, no emoji robots. Commit messages and PR bodies contain only
   the change itself.
-- Author commits as BrainOnTheFire <alexsandr_tol@ukr.net> (as already configured).
+- Author commits as BrainOnTheFire <43568498+BrainOnTheFire@users.noreply.github.com>
+  (the GitHub noreply address, as already configured).
 - This rule overrides any default attribution behavior. Do not rewrite already merged history.
 
 ## Conventions

@@ -164,3 +164,12 @@ manifest to test against.
   with 9 deltas, `delta_0009` (`SUP-00013`, 2026-01-09) is `CHECK` with `before_rows = 0` and no
   wrong rows (the same with the `main` query of `fct_spend`, 2026-12-02). Make the check judge
   only what the loaded data contains, for example `OK` when there are no rows to judge.
+- **`pii` on the flat bronze columns** (`supplier.contact_email`, `supplier.tax_id`): find the
+  bronze column of each configured silver column through the `rename` mapping (`SilverColumn.path`)
+  and tag it when the path is a single name. Nested struct fields, such as `cost_center.owner`,
+  stay untagged. Until then bronze relies on grants (engineers only); this project sets none
+  ([architecture.md](docs/architecture.md#tags)).
+- **Optional next stage: ABAC masking demo.** Make `pii` a governed tag with the allowed values
+  `email`, `tax_id`, `person_name`, add a masking function per kind and a column mask policy on a
+  schema. Governed tags and ABAC work on Free Edition (spike, 2026-12-02). Open: whether the
+  existing plain `pii` tags become governed, and `ASSIGN` for the user of `apply_tags`.

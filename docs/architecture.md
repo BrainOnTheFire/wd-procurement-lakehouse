@@ -195,9 +195,12 @@ second `setup` run and a second ingest run, with a pipeline update, issued none.
 - `pii` goes on a configured column in the three silver tables that hold the same data: the final
   table, `silver_<source>_clean` and `quarantine_<source>`. A gold column of the same name is
   tagged too; none of the configured columns reaches gold today.
-- **Bronze is not tagged.** It is the raw layer, and `cost_center` has its owner in a nested
+- **Bronze is not tagged yet.** It is the raw layer, and `cost_center` has its owner in a nested
   `owner` struct, whose fields cannot be tagged on their own. Bronze keeps the personal data
-  without a mark.
+  without a mark. Until the flat bronze columns are tagged (a follow-up in
+  [PLAN.md](../PLAN.md)), bronze relies on access grants: it is meant for engineers only. This
+  project sets no grants itself, so that is a rule of the workspace, not something the code
+  enforces.
 
 **Job wiring.** `apply_tags` is a task of `procurement_ingest` that depends on `ingest_pipeline`
 with the default condition, so it runs only after a successful update. It is a leaf of the task
