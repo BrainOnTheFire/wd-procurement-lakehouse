@@ -3,6 +3,7 @@
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from dataclasses import field as dataclass_field
 from functools import cached_property
 from pathlib import Path
 
@@ -24,10 +25,14 @@ OPTIONAL_FIELDS = (
     "rules",
     "foreign_keys",
     "lines",
+    "pii_columns",
 )
 LINES_REQUIRED_FIELDS = ("column", "table", "keys")
 LINES_OPTIONAL_FIELDS = ("types", "rules", "foreign_keys", "total")
 TOTAL_FIELDS = ("column", "of", "type")
+# The kinds of personal data that `pii_columns` may name. They are the values of the `pii` tag,
+# so a governed tag `pii` can later list exactly these (docs/architecture.md, section 5).
+PII_KINDS = ("email", "tax_id", "person_name")
 # Reason codes that sources.yml may use in `rules`; rules.py generates the other ones.
 RULE_CODES = ("BAD_ENUM", "OUT_OF_RANGE", "RULE_VIOLATION")
 
@@ -202,6 +207,9 @@ class SourceConfig:
     types: Mapping[str, str]  # silver column -> type that silver casts the text to
     optional_columns: tuple[str, ...]  # may be empty; every other column is required
     lines: LinesConfig | None = None
+    pii_columns: Mapping[str, str] = dataclass_field(
+        default_factory=dict
+    )  # silver column -> PII_KINDS
 
     # Parsed once per object. cached_property writes to the instance __dict__, so it works on a
     # frozen dataclass without slots; the dataclass compares fields only, not these values.
@@ -278,6 +286,14 @@ def _mapping(block: Mapping, field: str) -> dict:
     return dict(value)
 
 
+def _pii_columns(block: Mapping) -> dict[str, str]:
+    pii = _mapping(block, "pii_columns")
+    bad = {column: kind for column, kind in pii.items() if kind not in PII_KINDS}
+    if bad:
+        raise ConfigError(f"pii_columns kinds must be one of {PII_KINDS}, got {bad}")
+    return pii
+
+
 def _parse_source(name: str, block: object) -> SourceConfig:
     if not SOURCE_NAME.fullmatch(str(name)):
         raise ConfigError("source names must be snake_case")
@@ -312,6 +328,7 @@ def _parse_source(name: str, block: object) -> SourceConfig:
         foreign_keys=_mapping(block, "foreign_keys"),
         types=_mapping(block, "types"),
         optional_columns=_string_list(block, "optional_columns"),
+        pii_columns=_pii_columns(block),
     )
     _check_source(source)
     if "lines" in block:
@@ -407,6 +424,7 @@ def _check_source(source: SourceConfig) -> None:
         "foreign_keys": tuple(source.foreign_keys),
         "types": tuple(source.types),
         "optional_columns": source.optional_columns,
+        "pii_columns": tuple(source.pii_columns),
     }
     for field, names in references.items():
         unknown = [name for name in names if name not in columns]
@@ -470,7 +488,19 @@ def parse_sources(raw: object) -> dict[str, SourceConfig]:
                 f"source {source.name!r}: lines.table is the name of a source: "
                 f"{source.lines.table!r}"
             )
+    _check_pii_kinds(sources)
     return sources
+
+
+def _check_pii_kinds(sources: Mapping[str, SourceConfig]) -> None:
+    """One column name, one kind: gold tags a column by its name, wherever it comes from."""
+    kinds: dict[str, set[str]] = {}
+    for source in sources.values():
+        for column, kind in source.pii_columns.items():
+            kinds.setdefault(column, set()).add(kind)
+    clashes = {column: sorted(found) for column, found in kinds.items() if len(found) > 1}
+    if clashes:
+        raise ConfigError(f"pii_columns name one column with different kinds: {clashes}")
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):

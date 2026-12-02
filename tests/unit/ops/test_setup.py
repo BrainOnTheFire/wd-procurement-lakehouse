@@ -8,10 +8,12 @@ from procurement.ops.setup import run_setup, setup_statements
 
 
 class FakeSql:
-    """Records statements; answers SHOW CATALOGS with the given catalog names."""
+    """Records statements; answers SHOW CATALOGS with the given catalog names, and the query
+    for schema tags with `schema_tags` rows (schema_name, tag_name, tag_value)."""
 
-    def __init__(self, catalogs=("system", "workspace"), create_catalog_error=None):
+    def __init__(self, catalogs=("system", "workspace"), create_catalog_error=None, tags=()):
         self.catalogs = list(catalogs)
+        self.tags = list(tags)
         self.create_catalog_error = create_catalog_error
         self.statements: list[str] = []
 
@@ -20,6 +22,8 @@ class FakeSql:
         if statement.startswith("CREATE CATALOG") and self.create_catalog_error:
             raise self.create_catalog_error
         rows = [(name,) for name in self.catalogs] if statement == "SHOW CATALOGS" else []
+        if "information_schema" in statement:
+            rows = self.tags
         return FakeResult(rows)
 
     @property
@@ -121,17 +125,52 @@ def test_existing_catalog_is_not_created(listed_as):
     assert sql.created == setup_statements("procurement", "dev_")
 
 
+def schema_tag_rows(prefix="dev_"):
+    return [
+        (f"{prefix}{layer}", key, value)
+        for layer in ("bronze", "silver", "gold", "ops")
+        for key, value in (("layer", layer), ("domain", "procurement"))
+    ]
+
+
 def test_every_statement_is_safe_to_repeat():
-    """Re-running must be a no-op: only CREATE ... IF NOT EXISTS, besides reading the catalogs."""
-    sql = FakeSql()
+    """Re-running must be a no-op: CREATE ... IF NOT EXISTS, and tags only where they differ."""
+    sql = FakeSql(tags=schema_tag_rows())
 
     run_setup(sql, "procurement", "dev_")
 
     first, *rest = sql.statements
     assert first == "SHOW CATALOGS"
-    for statement in rest:
+    *creates, read_tags = rest
+    for statement in creates:
         assert re.match(r"CREATE (CATALOG|SCHEMA|VOLUME|TABLE) IF NOT EXISTS ", statement)
-        assert not re.search(r"\b(DROP|REPLACE|ALTER|INSERT|DELETE)\b", statement)
+    # The tags are in place: the run only reads them.
+    assert "information_schema" in read_tags
+    assert not [s for s in sql.statements if re.search(r"\b(DROP|ALTER|INSERT|DELETE)\b", s)]
+
+
+@pytest.mark.parametrize(("prefix", "silver"), [("dev_", "dev_silver"), ("", "silver")])
+def test_schemas_are_tagged_with_their_layer_without_the_prefix(prefix, silver):
+    sql = FakeSql()
+
+    run_setup(sql, "procurement", prefix)
+
+    alter = [s for s in sql.statements if s.startswith("ALTER SCHEMA")]
+    tags = "('domain' = 'procurement', 'layer' = 'silver')"
+    assert f"ALTER SCHEMA `procurement`.`{silver}` SET TAGS {tags}" in alter
+    assert len(alter) == 4
+
+
+def test_a_wrong_schema_tag_is_corrected_and_others_are_left():
+    rows = schema_tag_rows()
+    rows[2] = ("dev_silver", "layer", "bronze")  # wrong value of our key
+    sql = FakeSql(tags=rows)
+
+    run_setup(sql, "procurement", "dev_")
+
+    assert [s for s in sql.statements if s.startswith("ALTER")] == [
+        "ALTER SCHEMA `procurement`.`dev_silver` SET TAGS ('layer' = 'silver')"
+    ]
 
 
 def test_failed_catalog_creation_explains_the_manual_step():
