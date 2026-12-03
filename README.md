@@ -23,6 +23,32 @@ A **job** orchestrates: trigger, conditions, notifications. One **pipeline** mov
 bronze → validated and quarantined rows → silver → gold. Python tasks only observe and report.
 [Design and decisions](docs/architecture.md).
 
+## Code architecture
+
+![Runtime flow: the Lakeflow runtime loads bronze.py, silver.py, gold.py, fct_spend.sql and package.py and calls their @dp functions; the Jobs scheduler runs each task's jobs/*.py entry point, which calls main() in the procurement package; cd.yml runs setup, procurement_ingest and smoke; conf/sources.yml is read by bronze, silver, reconcile, apply_tags and smoke.](docs/img/runtime_flow.svg)
+
+**Who calls whom.** Platform engines are on the left: the Lakeflow pipeline runtime, the Jobs
+scheduler with its file arrival trigger, and GitHub Actions. Every job task leads to a six-line
+`jobs/*.py` entry point and on to the function it calls. Violet dashed arrows mark where the platform
+calls our code, for example the runtime calling the functions registered with `@dp` decorators.
+Solid arrows mark our code calling our code. `conf/sources.yml` drives bronze, silver, reconcile and
+the tags.
+
+![Module map: the packages procurement.pipeline, procurement.ops and procurement.generator with their key modules and import arrows; ops.reconcile_queries and ops.smoke_checks import pipeline.columns and pipeline.options; the generator imports nothing outside itself; config, rules and build_info are shared.](docs/img/module_map.svg)
+
+**Module map.** The 21 key modules of `src/procurement`. An arrow A → B means A imports B; chips
+name the shared modules a box also imports. The pipeline stays thin: `gold` gets its SQL from
+`marts`, and `silver` builds its expressions with `columns`. The red arrows are the only imports
+from `ops` into `pipeline`. The generator is isolated.
+
+![Sequence of one landed file: the trigger starts procurement_ingest, the pipeline update runs bronze to gold, reconcile reads the landing files and table counts and writes ingestion_log, expectation_metrics and run_log; if a file is REJECTED or MISMATCH or the update failed, reconcile fails, notify_on_failure fails the run and the job's email_notifications.on_failure sends an email.](docs/img/file_sequence.svg)
+
+**Life of one file.** A file lands, the trigger starts `procurement_ingest`, and the pipeline update
+takes it from bronze to gold. `reconcile` then gives the file a status in `ingestion_log`: LOADED,
+PARTIAL, REJECTED or MISMATCH. The `alt` block shows both outcomes. Either the run succeeds
+quietly, or `reconcile` and `notify_on_failure` fail it, and the job's failure notification sends
+the email. A MISMATCH file is checked again by the next run.
+
 ## Data model
 
 ![Data model: reference tables, SCD-2 dimensions, fact tables and three gold views, with foreign keys. fct_spend joins the supplier version valid on the invoice date and the cost center version valid on the order date.](docs/img/data_model.svg)

@@ -1,0 +1,365 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1490" width="1500" height="1490" font-family="Inter, 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">wd-procurement-lakehouse runtime flow: who calls whom</title>
+<desc id="desc">Platform engines on the left call the project's code on the right. The Lakeflow pipeline runtime loads the libraries listed in resources/pipeline.yml (bronze.py, silver.py, gold.py, fct_spend.sql, package.py) and calls the functions registered with @dp decorators. The Databricks Jobs scheduler, with the file arrival trigger on ops/landing, runs the jobs procurement_ingest, setup, smoke and generate_data. Each spark_python_task runs a thin jobs/*.py entry point that imports and calls main() from the procurement package. The ingest_pipeline task starts a pipeline update. GitHub Actions cd.yml deploys the bundle, runs setup, procurement_ingest and smoke, and runs procurement.ops.deployed_package on the runner. conf/sources.yml is read by bronze.py and silver.py through procurement.sources_path, and by reconcile, apply_tags and smoke through --sources-path.</desc>
+<defs>
+<linearGradient id="g_job" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f5f3ff"/><stop offset="1" stop-color="#ede9fe"/></linearGradient>
+<linearGradient id="g_bronze" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffbeb"/><stop offset="1" stop-color="#fef3c7"/></linearGradient>
+<linearGradient id="g_valid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2ff"/><stop offset="1" stop-color="#e0e7ff"/></linearGradient>
+<linearGradient id="g_silver" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eff6ff"/><stop offset="1" stop-color="#dbeafe"/></linearGradient>
+<linearGradient id="g_quar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fef2f2"/><stop offset="1" stop-color="#fee2e2"/></linearGradient>
+<linearGradient id="g_gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fefce8"/><stop offset="1" stop-color="#fef08a"/></linearGradient>
+<linearGradient id="g_store" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8fafc"/><stop offset="1" stop-color="#e2e8f0"/></linearGradient>
+<linearGradient id="g_ci" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0fdfa"/><stop offset="1" stop-color="#ccfbf1"/></linearGradient>
+<linearGradient id="g_ext" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ecfdf5"/><stop offset="1" stop-color="#d1fae5"/></linearGradient>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/></filter>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+<marker id="arrow_d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker>
+<marker id="arrow_p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="1499" height="1489" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+<text x="36" y="50" font-size="26" fill="#0f172a" font-weight="700">Runtime flow: who calls whom</text>
+<text x="36" y="78" font-size="14" fill="#64748b">Platform engines call thin entry points · the logic lives in the procurement package · conf/sources.yml drives bronze, silver, reconcile and tags</text>
+<line x1="36" y1="98" x2="1464" y2="98" stroke="#e2e8f0" stroke-width="1"/>
+
+<!-- ============ Left column: platform engines ============ -->
+<text x="24" y="146" font-size="13" fill="#475569" font-weight="700">Platform engines</text>
+
+<!-- Lakeflow pipeline runtime -->
+<rect x="24" y="160" width="276" height="170" rx="12" fill="url(#g_ext)" stroke="#6ee7b7" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="36" y="174" width="4" height="142" rx="2" fill="#059669"/>
+<text x="52" y="188" font-size="15" fill="#0f172a" font-weight="700">Lakeflow pipeline runtime</text>
+<g font-size="13" fill="#475569">
+<text x="52" y="210" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">procurement_pipeline</text>
+<text x="52" y="228">serverless · triggered update</text>
+<text x="52" y="252">loads the libraries listed in</text>
+<text x="52" y="270" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">resources/pipeline.yml</text>
+<text x="52" y="292">and passes its configuration</text>
+<text x="52" y="310" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">procurement.*</text>
+</g>
+
+<!-- Databricks Jobs scheduler -->
+<rect x="24" y="660" width="276" height="182" rx="12" fill="url(#g_ext)" stroke="#6ee7b7" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="36" y="674" width="4" height="154" rx="2" fill="#059669"/>
+<text x="52" y="686" font-size="15" fill="#0f172a" font-weight="700">Databricks Jobs scheduler</text>
+<rect x="52" y="698" width="232" height="88" rx="20" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="168" y="719" font-size="13.5" fill="#0f172a" font-weight="700" text-anchor="middle">file arrival trigger</text>
+<g font-size="13" fill="#475569" text-anchor="middle">
+<text x="168" y="738">ops/landing/ · 60 s quiet</text>
+<text x="168" y="756">starts procurement_ingest</text>
+<text x="168" y="774">PAUSED by default</text>
+</g>
+<g font-size="13" fill="#475569">
+<text x="52" y="808">also databricks bundle run,</text>
+<text x="52" y="826">by hand or from cd.yml</text>
+</g>
+
+<!-- GitHub Actions -->
+<rect x="24" y="1050" width="276" height="326" rx="16" fill="#f8fffd" stroke="#5eead4" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="40" y="1074" font-size="13" fill="#0f766e" font-weight="700">GitHub Actions</text>
+<rect x="40" y="1086" width="244" height="214" rx="12" fill="url(#g_ci)" stroke="#2dd4bf" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="52" y="1100" width="4" height="186" rx="2" fill="#0d9488"/>
+<text x="68" y="1110" font-size="15" fill="#0f172a" font-weight="700">cd.yml</text>
+<g font-size="13" fill="#475569">
+<text x="68" y="1132">on merge to main, after ci.yml</text>
+<text x="68" y="1154">1  bundle deploy -t prod</text>
+<text x="68" y="1176">2  run setup</text>
+<text x="68" y="1198">3  run procurement_ingest</text>
+<text x="68" y="1220">4  read the prod wheel hash</text>
+<text x="68" y="1242">5  run smoke with that hash</text>
+<text x="68" y="1268" fill="#64748b">2, 3, 5 go through the Jobs</text>
+<text x="68" y="1286" fill="#64748b">scheduler; 4 runs on the runner</text>
+</g>
+<rect x="40" y="1312" width="244" height="52" rx="12" fill="url(#g_ci)" stroke="#2dd4bf" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="52" y="1322" width="4" height="32" rx="2" fill="#0d9488"/>
+<text x="68" y="1334" font-size="15" fill="#0f172a" font-weight="700">ci.yml</text>
+<text x="68" y="1354" font-size="13" fill="#475569">lint · tests · bundle validate</text>
+
+<!-- cd.yml -> scheduler -->
+<path d="M200,1086 L200,844" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow_d)"/>
+<rect x="150" y="949" width="100" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="200" y="964" font-size="13" fill="#334155" text-anchor="middle">bundle run</text>
+
+<!-- Scheduler bus to the jobs -->
+<path d="M300,751 L316,751 L316,1084" fill="none" stroke="#94a3b8" stroke-width="1.6"/>
+<path d="M316,751 L333,751" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow_d)"/>
+<path d="M316,892 L333,892" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow_d)"/>
+<path d="M316,988 L333,988" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow_d)"/>
+<path d="M316,1084 L333,1084" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow_d)"/>
+
+<!-- ============ conf/sources.yml ============ -->
+<rect x="350" y="260" width="234" height="118" rx="12" fill="#ffffff" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 4" filter="url(#shadow)"/>
+<text x="368" y="284" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">conf/sources.yml</text>
+<g font-size="13" fill="#475569">
+<text x="368" y="306">one entry per source:</text>
+<text x="368" y="324">format, schema, types,</text>
+<text x="368" y="342">keys, load_type, rules,</text>
+<text x="368" y="360">pii_columns → tags</text>
+</g>
+
+<!-- ============ Right: pipeline libraries ============ -->
+<rect x="620" y="120" width="850" height="402" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="638" y="146" font-size="13" fill="#475569" font-weight="700">resources/pipeline.yml libraries  ·  src/procurement/pipeline/</text>
+
+<!-- bronze.py -->
+<rect x="640" y="160" width="290" height="198" rx="12" fill="url(#g_bronze)" stroke="#fbbf24" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="652" y="174" width="4" height="170" rx="2" fill="#d97706"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#0f172a">
+<text x="668" y="184" font-size="15" font-weight="700">bronze.py</text>
+<text x="668" y="224">define_bronze_table()</text>
+<text x="668" y="250" fill="#7c3aed">@dp.table</text>
+<text x="668" y="268">bronze_&lt;source&gt;</text>
+</g>
+<g font-size="13" fill="#475569">
+<text x="668" y="206">module level, per source:</text>
+<text x="668" y="294">Auto Loader (cloudFiles),</text>
+<text x="668" y="312">one table per source</text>
+</g>
+
+<!-- silver.py -->
+<rect x="945" y="160" width="505" height="198" rx="12" fill="url(#g_silver)" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="957" y="174" width="4" height="170" rx="2" fill="#2563eb"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#0f172a">
+<text x="973" y="184" font-size="15" font-weight="700">silver.py</text>
+<text x="973" y="224">define_validation_view(), define_quality_split(),</text>
+<text x="973" y="242">define_scd1_table() or define_scd2_table(),</text>
+<text x="973" y="260">define_lines_table()<tspan font-family="Inter, 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" fill="#475569"> for sources with lines</tspan></text>
+<text x="973" y="286"><tspan fill="#7c3aed">@dp.temporary_view</tspan>  validation_&lt;source&gt;</text>
+<text x="973" y="304"><tspan fill="#7c3aed">@dp.table, @dp.expect_all_or_drop</tspan>  silver_&lt;source&gt;_clean</text>
+<text x="973" y="322"><tspan fill="#7c3aed">@dp.table</tspan>  quarantine_&lt;source&gt;</text>
+<text x="973" y="340"><tspan fill="#7c3aed">dp.create_auto_cdc_flow</tspan>  &lt;source&gt; (SCD1 / SCD2)</text>
+</g>
+<text x="973" y="206" font-size="13" fill="#475569">module level, per source:</text>
+
+<!-- gold.py -->
+<rect x="640" y="394" width="260" height="112" rx="12" fill="url(#g_gold)" stroke="#eab308" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="652" y="406" width="4" height="88" rx="2" fill="#a16207"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#0f172a">
+<text x="668" y="416" font-size="15" font-weight="700">gold.py</text>
+<text x="668" y="436" fill="#7c3aed">@dp.materialized_view</text>
+<text x="668" y="453">spend_by_category_month</text>
+<text x="668" y="470">supplier_payment_performance</text>
+</g>
+<text x="668" y="494" font-size="13" fill="#475569">SQL text from marts.py</text>
+
+<!-- fct_spend.sql -->
+<rect x="915" y="394" width="235" height="112" rx="12" fill="url(#g_gold)" stroke="#eab308" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="927" y="406" width="4" height="88" rx="2" fill="#a16207"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#0f172a">
+<text x="943" y="416" font-size="15" font-weight="700">fct_spend.sql</text>
+<text x="943" y="436" fill="#7c3aed">CREATE MATERIALIZED VIEW</text>
+<text x="943" y="453">fct_spend</text>
+</g>
+<text x="943" y="494" font-size="13" fill="#475569">uses the procurement.* keys</text>
+
+<!-- package.py -->
+<rect x="1165" y="394" width="285" height="112" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1177" y="406" width="4" height="88" rx="2" fill="#475569"/>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" fill="#0f172a">
+<text x="1193" y="416" font-size="15" font-weight="700">package.py</text>
+<text x="1193" y="436" fill="#7c3aed">@dp.materialized_view</text>
+<text x="1193" y="453">pipeline_package</text>
+</g>
+<text x="1193" y="494" font-size="13" fill="#475569">records which package build ran</text>
+
+<!-- runtime -> pipeline libraries (inversion of control), lands on bronze.py -->
+<path d="M300,215 L638,215" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="7 4" marker-end="url(#arrow_p)"/>
+<rect x="309" y="182" width="302" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="460" y="197" font-size="13" fill="#334155" text-anchor="middle">imports the files, calls @dp functions</text>
+
+<!-- sources.yml -> bronze.py, silver.py -->
+<g fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="2 4" stroke-linecap="round">
+<path d="M584,300 L638,300" marker-end="url(#arrow_d)"/>
+<path d="M584,340 L605,340 L605,376 L1200,376 L1200,361" marker-end="url(#arrow_d)"/>
+</g>
+<rect x="838" y="365" width="323" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="1000" y="380" font-size="13" fill="#334155" text-anchor="middle">procurement.sources_path → load_sources()</text>
+
+<!-- sources.yml -> reconcile, apply_tags, smoke -->
+<g fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="2 4" stroke-linecap="round">
+<path d="M467,378 L467,544 L1358,544 L1358,1016"/>
+<path d="M1358,689 L1200,689" marker-end="url(#arrow_d)"/>
+<path d="M1358,751 L1200,751" marker-end="url(#arrow_d)"/>
+<path d="M1358,1016 L1200,1016" marker-end="url(#arrow_d)"/>
+</g>
+<rect x="930" y="533" width="139" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="1000" y="548" font-size="13" fill="#334155" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">--sources-path</text>
+
+<!-- ============ Job procurement_ingest ============ -->
+<rect x="334" y="566" width="881" height="288" rx="16" fill="#fcfbff" stroke="#a78bfa" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="352" y="590" font-size="13" fill="#6d28d9" font-weight="700">Job procurement_ingest<tspan font-weight="normal">  ·  max_concurrent_runs 1 · queued · email on failure</tspan></text>
+
+<g>
+<rect x="350" y="602" width="240" height="50" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="362" y="612" width="4" height="30" rx="2" fill="#7c3aed"/>
+<rect x="350" y="664" width="240" height="50" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="362" y="674" width="4" height="30" rx="2" fill="#7c3aed"/>
+<rect x="350" y="726" width="240" height="50" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="362" y="736" width="4" height="30" rx="2" fill="#7c3aed"/>
+<rect x="350" y="788" width="240" height="50" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="362" y="798" width="4" height="30" rx="2" fill="#7c3aed"/>
+</g>
+<g font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="378" y="624">ingest_pipeline</text>
+<text x="378" y="686">reconcile</text>
+<text x="378" y="748">apply_tags</text>
+<text x="378" y="810">notify_on_failure</text>
+</g>
+<g font-size="13" fill="#475569">
+<text x="378" y="642">pipeline_task</text>
+<text x="378" y="704">run_if ALL_DONE</text>
+<text x="378" y="766">runs if the update succeeded</text>
+<text x="378" y="828">run_if AT_LEAST_ONE_FAILED</text>
+<text x="636" y="632">no Python entry point: the update runs the pipeline libraries above</text>
+</g>
+
+<!-- ingest_pipeline -> runtime -->
+<path d="M350,627 L280,627 L280,332" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow_d)"/>
+<rect x="208" y="459" width="143" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="280" y="474" font-size="13" fill="#334155" text-anchor="middle">starts an update</text>
+
+<!-- entry points (procurement_ingest) -->
+<g>
+<rect x="636" y="664" width="230" height="50" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="648" y="674" width="4" height="30" rx="2" fill="#475569"/>
+<rect x="636" y="726" width="230" height="50" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="648" y="736" width="4" height="30" rx="2" fill="#475569"/>
+<rect x="636" y="788" width="230" height="50" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="648" y="798" width="4" height="30" rx="2" fill="#475569"/>
+</g>
+<g font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="664" y="694">jobs/reconcile.py</text>
+<text x="664" y="756">jobs/apply_tags.py</text>
+<text x="664" y="818">jobs/notify.py</text>
+</g>
+
+<!-- package functions (procurement_ingest) -->
+<g>
+<rect x="912" y="664" width="285" height="50" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="924" y="674" width="4" height="30" rx="2" fill="#4f46e5"/>
+<rect x="912" y="726" width="285" height="50" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="924" y="736" width="4" height="30" rx="2" fill="#4f46e5"/>
+<rect x="912" y="788" width="285" height="50" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="924" y="798" width="4" height="30" rx="2" fill="#4f46e5"/>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#0f172a">
+<text x="940" y="686" font-size="14" font-weight="700">procurement.ops.reconcile</text>
+<text x="940" y="704" font-size="13" fill="#475569">main() → run_reconcile()</text>
+<text x="940" y="748" font-size="14" font-weight="700">procurement.ops.apply_tags</text>
+<text x="940" y="766" font-size="13" fill="#475569">main() → tags.apply_tags()</text>
+<text x="940" y="810" font-size="14" font-weight="700">procurement.ops.notify</text>
+<text x="940" y="828" font-size="13" fill="#475569">main() → run_notify()</text>
+</g>
+
+<!-- arrows: task -> entry point (platform), entry point -> module (our code) -->
+<g fill="none" stroke-width="1.6">
+<path d="M590,689 L634,689" stroke="#7c3aed" stroke-dasharray="7 4" marker-end="url(#arrow_p)"/>
+<path d="M590,751 L634,751" stroke="#7c3aed" stroke-dasharray="7 4" marker-end="url(#arrow_p)"/>
+<path d="M590,813 L634,813" stroke="#7c3aed" stroke-dasharray="7 4" marker-end="url(#arrow_p)"/>
+<path d="M866,689 L910,689" stroke="#475569" marker-end="url(#arrow)"/>
+<path d="M866,751 L910,751" stroke="#475569" marker-end="url(#arrow)"/>
+<path d="M866,813 L910,813" stroke="#475569" marker-end="url(#arrow)"/>
+</g>
+
+<!-- ============ Single-task jobs ============ -->
+<g>
+<rect x="334" y="868" width="881" height="84" rx="16" fill="#fcfbff" stroke="#a78bfa" stroke-width="1.3" stroke-dasharray="6 5"/>
+<rect x="334" y="964" width="881" height="84" rx="16" fill="#fcfbff" stroke="#a78bfa" stroke-width="1.3" stroke-dasharray="6 5"/>
+<rect x="334" y="1060" width="881" height="84" rx="16" fill="#fcfbff" stroke="#a78bfa" stroke-width="1.3" stroke-dasharray="6 5"/>
+</g>
+<g font-size="13" fill="#6d28d9" font-weight="700">
+<text x="352" y="892">Job setup<tspan font-weight="normal">  ·  once per target, before the other jobs</tspan></text>
+<text x="352" y="988">Job smoke<tspan font-weight="normal">  ·  read-only checks of a deployed target</tspan></text>
+<text x="352" y="1084">Job generate_data<tspan font-weight="normal">  ·  writes source files to ops/landing</tspan></text>
+</g>
+<g>
+<rect x="350" y="896" width="240" height="48" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="362" y="906" width="4" height="28" rx="2" fill="#7c3aed"/>
+<rect x="350" y="992" width="240" height="48" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="362" y="1002" width="4" height="28" rx="2" fill="#7c3aed"/>
+<rect x="350" y="1088" width="240" height="48" rx="12" fill="url(#g_job)" stroke="#a78bfa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="362" y="1098" width="4" height="28" rx="2" fill="#7c3aed"/>
+<rect x="636" y="896" width="230" height="48" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="648" y="906" width="4" height="28" rx="2" fill="#475569"/>
+<rect x="636" y="992" width="230" height="48" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="648" y="1002" width="4" height="28" rx="2" fill="#475569"/>
+<rect x="636" y="1088" width="230" height="48" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="648" y="1098" width="4" height="28" rx="2" fill="#475569"/>
+<rect x="912" y="896" width="285" height="48" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="924" y="906" width="4" height="28" rx="2" fill="#4f46e5"/>
+<rect x="912" y="992" width="285" height="48" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="924" y="1002" width="4" height="28" rx="2" fill="#4f46e5"/>
+<rect x="912" y="1088" width="285" height="48" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="924" y="1098" width="4" height="28" rx="2" fill="#4f46e5"/>
+</g>
+<g font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="378" y="917">setup</text>
+<text x="378" y="1013">smoke</text>
+<text x="378" y="1109">generate_data</text>
+<text x="664" y="925">jobs/setup.py</text>
+<text x="664" y="1021">jobs/smoke.py</text>
+<text x="664" y="1117">jobs/generate_data.py</text>
+<text x="940" y="917">procurement.ops.setup</text>
+<text x="940" y="1013">procurement.ops.smoke_checks</text>
+<text x="940" y="1109">procurement.generator.cli</text>
+</g>
+<g font-size="13" fill="#475569">
+<text x="378" y="935">spark_python_task</text>
+<text x="378" y="1031">spark_python_task</text>
+<text x="378" y="1127">spark_python_task</text>
+</g>
+<g font-size="13" fill="#475569" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+<text x="940" y="935">main() → run_setup()</text>
+<text x="940" y="1031">main() → run_smoke()</text>
+<text x="940" y="1127">main() → run.generate()</text>
+</g>
+<g fill="none" stroke-width="1.6">
+<path d="M590,920 L634,920" stroke="#7c3aed" stroke-dasharray="7 4" marker-end="url(#arrow_p)"/>
+<path d="M590,1016 L634,1016" stroke="#7c3aed" stroke-dasharray="7 4" marker-end="url(#arrow_p)"/>
+<path d="M590,1112 L634,1112" stroke="#7c3aed" stroke-dasharray="7 4" marker-end="url(#arrow_p)"/>
+<path d="M866,920 L910,920" stroke="#475569" marker-end="url(#arrow)"/>
+<path d="M866,1016 L910,1016" stroke="#475569" marker-end="url(#arrow)"/>
+<path d="M866,1112 L910,1112" stroke="#475569" marker-end="url(#arrow)"/>
+</g>
+
+<!-- ============ CD helper on the runner ============ -->
+<rect x="334" y="1160" width="881" height="92" rx="16" fill="#f8fffd" stroke="#5eead4" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="352" y="1184" font-size="13" fill="#0f766e" font-weight="700">On the GitHub runner, not a Databricks job<tspan font-weight="normal">  ·  python -m procurement.ops.deployed_package</tspan></text>
+<rect x="636" y="1192" width="561" height="48" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="648" y="1202" width="4" height="28" rx="2" fill="#4f46e5"/>
+<text x="664" y="1213" font-size="14" fill="#0f172a" font-weight="700" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">procurement.ops.deployed_package</text>
+<text x="664" y="1231" font-size="13" fill="#475569" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">main() → wheel_build_info() → prints content_hash</text>
+<path d="M284,1216 L634,1216" fill="none" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="7 4" marker-end="url(#arrow_p)"/>
+<rect x="434" y="1205" width="71" height="22" rx="11" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
+<text x="470" y="1220" font-size="13" fill="#334155" text-anchor="middle">step 4</text>
+
+<!-- ============ Legend (bottom strip) ============ -->
+<rect x="24" y="1396" width="1446" height="74" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+<text x="40" y="1424" font-size="13.5" fill="#0f172a" font-weight="700">Legend</text>
+<g font-size="13" fill="#475569">
+<rect x="110" y="1413" width="26" height="14" rx="4" fill="#d1fae5" stroke="#6ee7b7"/>
+<text x="146" y="1424">Platform engine</text>
+<rect x="270" y="1413" width="26" height="14" rx="4" fill="#ccfbf1" stroke="#2dd4bf"/>
+<text x="306" y="1424">GitHub Actions workflow</text>
+<rect x="480" y="1413" width="26" height="14" rx="4" fill="#ede9fe" stroke="#a78bfa"/>
+<text x="516" y="1424">Databricks Job / task</text>
+<rect x="680" y="1413" width="26" height="14" rx="4" fill="#e2e8f0" stroke="#94a3b8"/>
+<text x="716" y="1424">Entry point jobs/*.py: imports and calls main()</text>
+<rect x="1010" y="1413" width="26" height="14" rx="4" fill="#e0e7ff" stroke="#818cf8"/>
+<text x="1046" y="1424">Package module</text>
+<rect x="1166" y="1413" width="8" height="14" rx="2" fill="#fef3c7" stroke="#fbbf24"/>
+<rect x="1175" y="1413" width="8" height="14" rx="2" fill="#dbeafe" stroke="#60a5fa"/>
+<rect x="1184" y="1413" width="8" height="14" rx="2" fill="#fef08a" stroke="#eab308"/>
+<text x="1202" y="1424">Pipeline file, by layer</text>
+<line x1="110" y1="1448" x2="136" y2="1448" stroke="#7c3aed" stroke-width="1.6" stroke-dasharray="7 4" marker-end="url(#arrow_p)"/>
+<text x="146" y="1452">Platform calls our code</text>
+<line x1="320" y1="1448" x2="346" y2="1448" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="356" y="1452">Our code calls our code</text>
+<line x1="530" y1="1448" x2="556" y2="1448" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow_d)"/>
+<text x="566" y="1452">Platform starts platform</text>
+<line x1="750" y1="1448" x2="776" y2="1448" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="2 4" stroke-linecap="round" marker-end="url(#arrow_d)"/>
+<text x="786" y="1452">Reads config</text>
+<rect x="890" y="1441" width="26" height="14" rx="4" fill="#ffffff" stroke="#64748b" stroke-dasharray="4 3"/>
+<text x="926" y="1452">Config file</text>
+<text x="1010" y="1452"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#7c3aed">@dp.*</tspan>  registered with Lakeflow, called by the runtime</text>
+</g>
+</svg>

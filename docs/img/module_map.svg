@@ -1,0 +1,299 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1090" width="1500" height="1090" font-family="Inter, 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">wd-procurement-lakehouse module map: import dependencies</title>
+<desc id="desc">Module map of src/procurement in three packages and a shared layer. An arrow from A to B means module A imports module B. procurement.pipeline: bronze imports options; silver imports columns and options; columns imports options; gold imports marts; package imports build_info. procurement.ops: smoke_checks imports reconcile_rules; reconcile imports reconcile_queries, reconcile_rules and the SQL statement builders (event_log, run_log, merge); notify imports reconcile_rules and the SQL statement builders; the SQL statement builders import setup; setup imports tags. Cross-package imports: reconcile_queries imports pipeline.columns and pipeline.options; smoke_checks imports pipeline.options. procurement.generator: cli imports run and the helpers; run imports the helpers; the generator imports nothing outside its own package. Shared modules config, rules and build_info are shown as chips in the importing boxes; rules imports config.</desc>
+<defs>
+<linearGradient id="g_job" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f5f3ff"/><stop offset="1" stop-color="#ede9fe"/></linearGradient>
+<linearGradient id="g_bronze" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffbeb"/><stop offset="1" stop-color="#fef3c7"/></linearGradient>
+<linearGradient id="g_valid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2ff"/><stop offset="1" stop-color="#e0e7ff"/></linearGradient>
+<linearGradient id="g_silver" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eff6ff"/><stop offset="1" stop-color="#dbeafe"/></linearGradient>
+<linearGradient id="g_quar" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fef2f2"/><stop offset="1" stop-color="#fee2e2"/></linearGradient>
+<linearGradient id="g_gold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fefce8"/><stop offset="1" stop-color="#fef08a"/></linearGradient>
+<linearGradient id="g_store" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f8fafc"/><stop offset="1" stop-color="#e2e8f0"/></linearGradient>
+<linearGradient id="g_ci" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0fdfa"/><stop offset="1" stop-color="#ccfbf1"/></linearGradient>
+<linearGradient id="g_ext" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ecfdf5"/><stop offset="1" stop-color="#d1fae5"/></linearGradient>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.08"/></filter>
+<marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#475569"/></marker>
+<marker id="arrow_d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"/></marker>
+<marker id="arrow_p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7c3aed"/></marker>
+<marker id="arrow_x" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker>
+</defs>
+<rect x="0.5" y="0.5" width="1499" height="1089" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+<text x="36" y="50" font-size="26" fill="#0f172a" font-weight="700">Module map: import dependencies</text>
+<text x="36" y="78" font-size="14" fill="#64748b">src/procurement · 21 key modules · an arrow A → B means A imports B · derived from the import statements in the code</text>
+<line x1="36" y1="98" x2="1464" y2="98" stroke="#e2e8f0" stroke-width="1"/>
+
+<!-- ================= procurement.pipeline ================= -->
+<rect x="24" y="120" width="522" height="656" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="40" y="144" font-size="13" fill="#475569" font-weight="700">procurement.pipeline<tspan font-weight="normal">  ·  thin: Lakeflow code, logic in plain modules</tspan></text>
+
+<!-- bronze -->
+<rect x="40" y="160" width="220" height="120" rx="12" fill="url(#g_bronze)" stroke="#fbbf24" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="52" y="172" width="4" height="96" rx="2" fill="#d97706"/>
+<!-- options -->
+<rect x="280" y="160" width="250" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="292" y="172" width="4" height="96" rx="2" fill="#4f46e5"/>
+<!-- silver -->
+<rect x="40" y="320" width="220" height="120" rx="12" fill="url(#g_silver)" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="52" y="332" width="4" height="96" rx="2" fill="#2563eb"/>
+<!-- columns -->
+<rect x="280" y="320" width="250" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="292" y="332" width="4" height="96" rx="2" fill="#4f46e5"/>
+<!-- gold -->
+<rect x="40" y="480" width="220" height="120" rx="12" fill="url(#g_gold)" stroke="#eab308" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="52" y="492" width="4" height="96" rx="2" fill="#a16207"/>
+<!-- marts -->
+<rect x="280" y="480" width="250" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="292" y="492" width="4" height="96" rx="2" fill="#4f46e5"/>
+<!-- package -->
+<rect x="40" y="640" width="220" height="120" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="52" y="652" width="4" height="96" rx="2" fill="#475569"/>
+
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#0f172a">
+<g font-size="14" font-weight="700">
+<text x="64" y="186">bronze</text>
+<text x="304" y="186">options</text>
+<text x="64" y="346">silver</text>
+<text x="304" y="346">columns</text>
+<text x="64" y="506">gold</text>
+<text x="304" y="506">marts</text>
+<text x="64" y="666">package</text>
+</g>
+<g font-size="13" fill="#334155">
+<text x="64" y="228">define_bronze_table()</text>
+<text x="304" y="210">auto_loader_options()</text>
+<text x="304" y="228">bronze_table_name()</text>
+<text x="64" y="388">define_quality_split()</text>
+<text x="64" y="406">define_scd2_table()</text>
+<text x="304" y="370">validation_expressions()</text>
+<text x="304" y="388">clean_table_name()</text>
+<text x="64" y="548">spend_by_category_month()</text>
+<text x="304" y="530">invoice_payment_checks_query()</text>
+<text x="64" y="708">pipeline_package()</text>
+</g>
+</g>
+<g font-size="13" fill="#7c3aed">
+<text x="64" y="206">← Lakeflow runtime</text>
+<text x="64" y="366">← Lakeflow runtime</text>
+<text x="64" y="526">← Lakeflow runtime</text>
+<text x="64" y="686">← Lakeflow runtime</text>
+</g>
+<text x="304" y="548" font-size="13" fill="#475569">SQL text of the gold views</text>
+
+<!-- ================= procurement.ops ================= -->
+<rect x="566" y="120" width="898" height="336" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="582" y="144" font-size="13" fill="#475569" font-weight="700">procurement.ops<tspan font-weight="normal">  ·  job logic: reconcile, notify, tags, setup, smoke</tspan></text>
+
+<g>
+<rect x="582" y="160" width="210" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="594" y="172" width="4" height="96" rx="2" fill="#4f46e5"/>
+<rect x="814" y="160" width="200" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="826" y="172" width="4" height="96" rx="2" fill="#4f46e5"/>
+<rect x="1036" y="160" width="220" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1048" y="172" width="4" height="96" rx="2" fill="#4f46e5"/>
+<rect x="1272" y="160" width="176" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1284" y="172" width="4" height="96" rx="2" fill="#4f46e5"/>
+<rect x="582" y="320" width="210" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="594" y="332" width="4" height="96" rx="2" fill="#4f46e5"/>
+<rect x="814" y="320" width="200" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="826" y="332" width="4" height="96" rx="2" fill="#4f46e5"/>
+<rect x="1036" y="320" width="220" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1048" y="332" width="4" height="96" rx="2" fill="#4f46e5"/>
+<rect x="1272" y="320" width="176" height="120" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1284" y="332" width="4" height="96" rx="2" fill="#4f46e5"/>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#0f172a">
+<g font-size="14" font-weight="700">
+<text x="606" y="186">smoke_checks</text>
+<text x="838" y="186">reconcile_rules</text>
+<text x="1060" y="186">notify</text>
+<text x="1296" y="186">tags</text>
+<text x="606" y="346">reconcile_queries</text>
+<text x="838" y="346">reconcile</text>
+<text x="1296" y="346">setup</text>
+</g>
+<g font-size="13" fill="#334155">
+<text x="606" y="228">run_smoke()</text>
+<text x="606" y="246">check_package()</text>
+<text x="838" y="210">reconcile()</text>
+<text x="838" y="228">problems()</text>
+<text x="1060" y="228">run_notify()</text>
+<text x="1060" y="246">JobRunFailed</text>
+<text x="1296" y="228">apply_tags()</text>
+<text x="1296" y="246">table_tags()</text>
+<text x="606" y="370">file_counts_query()</text>
+<text x="606" y="388">source_tables()</text>
+<text x="838" y="388">run_reconcile()</text>
+<text x="838" y="406">RunContext</text>
+<text x="1060" y="366" fill="#475569">event_log, run_log, merge</text>
+<text x="1060" y="388">run_log_statement()</text>
+<text x="1060" y="406">metrics_statement()</text>
+<text x="1296" y="388">run_setup()</text>
+<text x="1296" y="406">OPS_TABLES</text>
+</g>
+</g>
+<text x="1060" y="346" font-size="14" fill="#0f172a" font-weight="700">SQL statement builders</text>
+<g font-size="13" fill="#475569">
+<text x="606" y="206">← <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">jobs/smoke.py</tspan></text>
+<text x="1060" y="206">← <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">jobs/notify.py</tspan></text>
+<text x="1296" y="206">← <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">jobs/apply_tags.py</tspan></text>
+<text x="838" y="366">← <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">jobs/reconcile.py</tspan></text>
+<text x="1296" y="366">← <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">jobs/setup.py</tspan></text>
+</g>
+
+<!-- ================= procurement.generator ================= -->
+<rect x="566" y="476" width="898" height="224" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="582" y="500" font-size="13" fill="#475569" font-weight="700">procurement.generator<tspan font-weight="normal">  ·  synthetic source files</tspan></text>
+<g>
+<rect x="582" y="516" width="220" height="100" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="594" y="528" width="4" height="76" rx="2" fill="#4f46e5"/>
+<rect x="832" y="516" width="200" height="100" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="844" y="528" width="4" height="76" rx="2" fill="#4f46e5"/>
+<rect x="1062" y="516" width="386" height="100" rx="12" fill="url(#g_valid)" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="1074" y="528" width="4" height="76" rx="2" fill="#4f46e5"/>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#0f172a">
+<g font-size="14" font-weight="700">
+<text x="606" y="542">cli</text>
+<text x="856" y="542">run</text>
+<text x="1086" y="542">dimensions · facts · defects · writers</text>
+</g>
+<g font-size="13" fill="#334155">
+<text x="606" y="584">main(), parse_args()</text>
+<text x="856" y="566">generate()</text>
+<text x="856" y="584">build()</text>
+<text x="1086" y="566">build_day0(), apply_delta()</text>
+<text x="1086" y="584">inject_bad_rows(), write_source_file()</text>
+</g>
+</g>
+<text x="606" y="562" font-size="13" fill="#475569">← <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">jobs/generate_data.py</tspan></text>
+<g font-size="13" fill="#475569">
+<text x="582" y="662"><tspan font-weight="700" fill="#334155">Isolated:</tspan> imports nothing outside procurement.generator, not even the shared config or rules.</text>
+<text x="582" y="682">Its own generator/config.py holds the scales and the source list; jobs/generate_data.py is its only caller.</text>
+</g>
+
+<!-- ================= shared ================= -->
+<rect x="24" y="796" width="1440" height="134" rx="16" fill="#fbfcfe" stroke="#94a3b8" stroke-width="1.3" stroke-dasharray="6 5"/>
+<text x="320" y="820" font-size="13" fill="#475569" font-weight="700">procurement (shared)<tspan font-weight="normal">  ·  imported by most modules: shown as chips in the boxes above, not as arrows</tspan></text>
+<g>
+<rect x="40" y="834" width="220" height="80" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="52" y="846" width="4" height="56" rx="2" fill="#475569"/>
+<rect x="320" y="834" width="300" height="80" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="332" y="846" width="4" height="56" rx="2" fill="#475569"/>
+<rect x="680" y="834" width="300" height="80" rx="12" fill="url(#g_store)" stroke="#94a3b8" stroke-width="1.5" filter="url(#shadow)"/>
+<rect x="692" y="846" width="4" height="56" rx="2" fill="#475569"/>
+</g>
+<g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" fill="#0f172a">
+<g font-size="14" font-weight="700">
+<text x="64" y="860">build_info</text>
+<text x="344" y="860">config</text>
+<text x="704" y="860">rules</text>
+</g>
+<g font-size="13" fill="#334155">
+<text x="64" y="882">BuildInfo</text>
+<text x="64" y="900">content_hash()</text>
+<text x="344" y="882">SourceConfig, load_sources()</text>
+<text x="344" y="900">ConfigError</text>
+<text x="704" y="882">build_checks(), expectations()</text>
+<text x="704" y="900">sql_string()</text>
+</g>
+</g>
+<text x="1010" y="862" font-size="13" fill="#475569">config: conf/sources.yml → SourceConfig</text>
+<text x="1010" y="882" font-size="13" fill="#475569">rules: source rules → SQL predicates</text>
+<text x="1010" y="902" font-size="13" fill="#475569">build_info: which wheel is deployed</text>
+
+<!-- ================= chips (shared imports) ================= -->
+<g font-size="13" fill="#334155" text-anchor="middle">
+<!-- bronze: config -->
+<rect x="64" y="256" width="60" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="94" y="269">config</text>
+<!-- options: config -->
+<rect x="304" y="256" width="60" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="334" y="269">config</text>
+<!-- silver: config, rules -->
+<rect x="64" y="416" width="60" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="94" y="429">config</text>
+<rect x="130" y="416" width="52" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="156" y="429">rules</text>
+<!-- columns: config, rules -->
+<rect x="304" y="416" width="60" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="334" y="429">config</text>
+<rect x="370" y="416" width="52" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="396" y="429">rules</text>
+<!-- smoke_checks: config, setup -->
+<rect x="606" y="256" width="60" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="636" y="269">config</text>
+<rect x="672" y="256" width="54" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="699" y="269">setup</text>
+<!-- reconcile_rules: config, rules -->
+<rect x="838" y="256" width="60" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="868" y="269">config</text>
+<rect x="904" y="256" width="52" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="930" y="269">rules</text>
+<!-- notify: setup -->
+<rect x="1060" y="256" width="54" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="1087" y="269">setup</text>
+<!-- tags: config, rules -->
+<rect x="1296" y="256" width="60" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="1326" y="269">config</text>
+<rect x="1362" y="256" width="52" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="1388" y="269">rules</text>
+<!-- reconcile_queries: config, rules -->
+<rect x="606" y="416" width="60" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="636" y="429">config</text>
+<rect x="672" y="416" width="52" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="698" y="429">rules</text>
+<!-- reconcile: config, setup -->
+<rect x="838" y="416" width="60" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="868" y="429">config</text>
+<rect x="904" y="416" width="54" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="931" y="429">setup</text>
+<!-- SQL statement builders (merge): rules -->
+<rect x="1060" y="416" width="52" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/><text x="1086" y="429">rules</text>
+</g>
+
+<!-- ================= import arrows ================= -->
+<g fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)">
+<!-- pipeline -->
+<path d="M260,200 L278,200"/>
+<path d="M260,380 L278,380"/>
+<path d="M250,320 L288,282"/>
+<path d="M405,320 L405,282"/>
+<path d="M260,540 L278,540"/>
+<path d="M150,760 L150,832"/>
+<!-- ops -->
+<path d="M792,220 L812,220"/>
+<path d="M1036,220 L1016,220"/>
+<path d="M1146,280 L1146,318"/>
+<path d="M914,320 L914,282"/>
+<path d="M1014,380 L1034,380"/>
+<path d="M814,380 L794,380"/>
+<path d="M1256,380 L1270,380"/>
+<path d="M1360,320 L1360,282"/>
+<!-- generator -->
+<path d="M802,566 L830,566"/>
+<path d="M1032,566 L1060,566"/>
+<path d="M700,616 L700,634 L1250,634 L1250,618"/>
+<!-- shared -->
+<path d="M680,874 L622,874"/>
+</g>
+
+<!-- cross-package imports: ops -> pipeline -->
+<g fill="none" stroke="#dc2626" stroke-width="2" marker-end="url(#arrow_x)">
+<path d="M582,220 L532,220"/>
+<path d="M582,380 L532,380"/>
+<path d="M590,320 L522,283"/>
+</g>
+
+<!-- ================= footnote ================= -->
+<g font-size="13" fill="#64748b">
+<text x="24" y="954">One box: SQL statement builders = ops/event_log.py + ops/run_log.py + ops/merge.py. Chip setup = imports Sql and check_names from ops/setup.py.</text>
+<text x="24" y="974">Not shown: all __init__.py · ops/sql.py (quoted) · ops/apply_tags.py (jobs/apply_tags.py → main() → tags) · ops/deployed_package.py (CD only) · pipeline/package_record.py · generator config, common, state, reference.</text>
+</g>
+
+<!-- ================= Legend (bottom strip) ================= -->
+<rect x="24" y="994" width="1440" height="74" rx="12" fill="#ffffff" stroke="#e2e8f0"/>
+<text x="40" y="1022" font-size="13.5" fill="#0f172a" font-weight="700">Legend</text>
+<g font-size="13" fill="#475569">
+<rect x="110" y="1011" width="8" height="14" rx="2" fill="#fef3c7" stroke="#fbbf24"/>
+<rect x="119" y="1011" width="8" height="14" rx="2" fill="#dbeafe" stroke="#60a5fa"/>
+<rect x="128" y="1011" width="8" height="14" rx="2" fill="#fef08a" stroke="#eab308"/>
+<text x="146" y="1022">Pipeline module loaded by Lakeflow, by layer</text>
+<rect x="450" y="1011" width="26" height="14" rx="4" fill="#e0e7ff" stroke="#818cf8"/>
+<text x="486" y="1022">Package module</text>
+<rect x="610" y="1011" width="26" height="14" rx="4" fill="#e2e8f0" stroke="#94a3b8"/>
+<text x="646" y="1022">Shared module</text>
+<rect x="770" y="1009" width="60" height="18" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/>
+<text x="800" y="1022" fill="#334155" text-anchor="middle">config</text>
+<text x="840" y="1022">chip: the box also imports this module</text>
+<line x1="110" y1="1046" x2="136" y2="1046" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)"/>
+<text x="146" y="1050">A → B: A imports B</text>
+<line x1="330" y1="1046" x2="356" y2="1046" stroke="#dc2626" stroke-width="2" marker-end="url(#arrow_x)"/>
+<text x="366" y="1050">Cross-package import (ops → pipeline)</text>
+<text x="650" y="1050" fill="#7c3aed">← Lakeflow runtime</text>
+<text x="780" y="1050">loaded and called by the pipeline runtime</text>
+<text x="1080" y="1050">← <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">jobs/*.py</tspan>  entry point: imports and calls main()</text>
+</g>
+</svg>
